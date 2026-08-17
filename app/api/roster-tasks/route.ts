@@ -1,0 +1,315 @@
+// THE fix for the rate limit and the frozen scope. Port of _worker.js:1410-1646.
+//
+// Why this exists. The browser scanned SEED_PROJECT_IDS (99 projects, frozen at the
+// original import) one call each, per load, against a 100-request/2-minute endpoint
+// ceiling. Consequences, all measured:
+//   • RATE_LIMITED mid-scan, so every figure on screen was computed on a truncated
+//     set — "showing partial results".
+//   • Work belonging to the roster that sits in any of the other ~6,900 projects was
+//     invisible, permanently.
+//
+// There is no cheaper route. Every filter this API advertises is silently ignored —
+// owner, owner_id, assignee, owners, status, is_completed, my_tasks all return the
+// identical unfiltered rows with HTTP 200. So: sweep the portal-level task list
+// server-side, keep only tasks owned by the roster, and serve that from the store.
+// The browser then makes ZERO Zoho calls and no rate limit is reachable from the UI.
+//
+// Resumable by design. A single sweep is ~120 pages, which would blow both the
+// platform's execution budget and Zoho's rate window in one request. Each call
+// advances PAGES_PER_CHUNK pages and stores a cursor; repeat until complete.
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getSession } from '@/lib/auth';
+import { ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
+import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
+import { ALL_ROSTER } from '@/lib/roles';
+import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const DATA_KEY = 'roster_tasks:v1';
+const ACC_KEY = 'roster_sweep:acc';
+const CUR_KEY = 'roster_sweep:cursor';
+const LOCK_KEY = 'roster_sweep:lock';
+const PAGES_PER_CHUNK = 25;
+
+// 48h, not 24h. The sweep is driven by whichever browser finds the index missing, so
+// the TTL has to be long enough that it never expires in the middle of a working day
+// and makes someone sit through a rebuild. 48h means a single sign-in on any given day
+// keeps it permanently warm.
+const DATA_TTL = 48 * 60 * 60;
+
+// Slightly longer than one chunk takes. If a chunk dies mid-flight the lock expires on
+// its own rather than wedging the sweep until someone clears the key by hand.
+const LOCK_TTL = 120;
+
+interface SweptTask {
+  id: string; name: string; pid: string; pname: string;
+  st: string; closed: boolean; due: string; pr: string;
+  oz: string; oe: string; on: string;
+  owners: { z: string; e: string; n: string }[];
+  oc: number; lm: string | null; lh: unknown; pc: number;
+}
+
+/**
+ * Optional shared-key auth, so the sweep can be driven from a terminal or an external
+ * scheduler without a browser session. Nothing in the app relies on it — the sweep is
+ * normally started by a signed-in client (see components/AppShell.tsx). Left in place
+ * because recovering a broken index at 2am should not require signing in.
+ */
+function isKeyedCaller(request: NextRequest): boolean {
+  const secret = (process.env.CRON_SECRET || '').trim();
+  if (!secret) return false;
+  const header = request.headers.get('authorization') || '';
+  return header === `Bearer ${secret}` || request.headers.get('x-cron-key') === secret;
+}
+
+export async function GET(request: NextRequest) {
+  const url = new URL(request.url);
+
+  if (!isKeyedCaller(request)) {
+    const session = await getSession();
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: 'SESSION_EXPIRED' }, { status: 401 });
+    }
+  }
+
+  const doSweep = url.searchParams.get('sweep') === '1';
+
+  if (!doSweep) {
+    const cached = await kvGet(DATA_KEY);
+    if (cached) {
+      // ?open=1 filters ON THE WIRE. ~24% of swept tasks are closed; shipping them
+      // and hiding them in the browser wastes payload and invites a counting bug the
+      // first time someone sums the wrong array.
+      //
+      // "Open" means is_closed_type === false, NOT status.name === 'Open'. This
+      // portal has eight statuses — Open, In Progress, On Hold, In Review, Working
+      // Draft, Client Review, Working Review, Completed — so matching on the name
+      // silently drops In Progress and In Review, which is most of the live work.
+      //
+      // SEVENTH v1/v3 divergence: v1's task payload does NOT carry is_closed_type at
+      // all (probed: status "Open" -> undefined), which is why the browser had to
+      // guess openness from name and progress. The swept set replaces that guess
+      // with Zoho's own answer.
+      if (url.searchParams.get('open') === '1') {
+        // v27.31: this used to swallow the parse error and fall through to returning
+        // the FULL cached payload — a caller that asked for open tasks would silently
+        // receive closed ones too, with nothing to say the filter had not been
+        // applied. Wrong data returned as if correct is the worst of the failure
+        // modes in this file. It fails loudly instead.
+        try {
+          const d = JSON.parse(cached);
+          const openTasks = (d.tasks || []).filter((t: SweptTask) => !t.closed);
+          return NextResponse.json(
+            { ...d, tasks: openTasks, filtered: 'open', counts: { ...d.counts, returned: openTasks.length } },
+            { status: 200, headers: { 'X-Cache': 'HIT' } });
+        } catch (e) {
+          console.error('[RosterTasks] cached payload unparseable:', (e as Error).message);
+          return NextResponse.json({
+            error: 'CACHE_CORRUPT',
+            message: 'The stored sweep could not be parsed, so the open-only filter could not be applied. Re-run the sweep rather than trusting a partial result.',
+          }, { status: 500 });
+        }
+      }
+      return new NextResponse(cached, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'HIT' } });
+    }
+    const cur = await kvGet(CUR_KEY);
+    return NextResponse.json({
+      ready: false,
+      message: 'No sweep has completed yet. Call /api/roster-tasks?sweep=1 repeatedly until complete:true.',
+      progress: cur ? JSON.parse(cur) : null,
+    }, { status: 503 });
+  }
+
+  // Only one sweep at a time. The sweep is now started by whichever browser notices
+  // the index is missing, so a morning where three people sign in together would
+  // otherwise fire three concurrent sweeps into a 100-request/2-minute budget.
+  // The loser is told to wait rather than being failed — it is not an error, and the
+  // client polls until the winner finishes.
+  if (!(await kvLock(LOCK_KEY, LOCK_TTL))) {
+    const cur = await kvGet(CUR_KEY);
+    return NextResponse.json({
+      ready: false, complete: false, locked: true,
+      progress: cur ? JSON.parse(cur) : null,
+      message: 'Another sweep is already running. Wait a few seconds and call again.',
+    }, { status: 202 });
+  }
+
+  // v27.33: the sweep was the ONE long-running Zoho path with no self-heal. It took a
+  // token once and never refreshed, so when the stored access token expired every
+  // page returned 401 and the sweep stalled indefinitely.
+  let token = (await getAccessToken()).token;
+  if (!token) token = await refreshAndPersist();  // mint on demand
+  if (!token) {
+    await kvDelete(LOCK_KEY);   // never hold the lock across a failure
+    return NextResponse.json({
+      error: 'NO_ZOHO_TOKEN',
+      message: 'No access token, and the refresh token could not mint one. Check /api/health.',
+    }, { status: 503 });
+  }
+
+  const rosterEmails = new Set(ALL_ROSTER.map((r) => r.email.toLowerCase()));
+
+  // ?restart=1 discards a part-built sweep. Needed when the stored shape changes:
+  // resuming would otherwise mix old and new records and produce a set that is
+  // half-right, which is worse than one that is plainly incomplete.
+  const restart = url.searchParams.get('restart') === '1';
+  let sweepResumeWarning: string | null = null;  // v27.31: surfaced, never swallowed
+  let cursor = 1;
+  let acc: Record<string, SweptTask> = {};
+
+  if (restart) {
+    await kvDelete(ACC_KEY);
+    await kvDelete(CUR_KEY);
+    console.log('[RosterSweep] restart requested — cursor and accumulator cleared');
+  } else {
+    // v27.31: a corrupt cursor or accumulator used to be swallowed, silently
+    // restarting the sweep from page 1 with an empty set — indistinguishable from a
+    // fresh start, and it would have quietly discarded hours of work.
+    let resumeWarning: string | null = null;
+    try { const c = await kvGet(CUR_KEY); if (c) cursor = JSON.parse(c).nextPage || 1; }
+    catch (e) { resumeWarning = 'cursor unreadable — restarting from page 1'; console.error('[RosterSweep]', resumeWarning, (e as Error).message); }
+    try { const a = await kvGet(ACC_KEY); if (a) acc = JSON.parse(a); }
+    catch (e) { resumeWarning = 'accumulator unreadable — previous chunks LOST'; console.error('[RosterSweep]', resumeWarning, (e as Error).message); }
+    if (resumeWarning) sweepResumeWarning = resumeWarning;
+  }
+
+  const pageUrl = (p: number) => `${ZOHO_V3_BASE}/portal/${ZOHO_PORTAL_ID}/tasks?per_page=200&page=${p}`;
+  const authHeaders = () => ({ Authorization: `Zoho-oauthtoken ${token}`, Accept: 'application/json' });
+
+  let page = cursor, scanned = 0, complete = false, fetchError: string | null = null;
+
+  for (let i = 0; i < PAGES_PER_CHUNK; i++, page++) {
+    let r = await fetch(pageUrl(page), { headers: authHeaders() });
+
+    // v27.29: a failed fetch used to break silently, so the endpoint replied "Chunk
+    // done. Call again" with scanned=0 and an UNCHANGED cursor — a stalled sweep that
+    // reported progress. Observed live: three consecutive chunks all returning
+    // nextPage:1, scanned:0, which reads as work happening. Rate limits are normal
+    // here, so this path is common, not exceptional.
+    if (r.status === 401) {
+      // Token died mid-sweep. Mint a fresh one and retry this page once before giving
+      // up — a 155-page sweep will routinely outlive a 55-minute token.
+      console.log('[RosterSweep] 401 on page', page, '— refreshing token and retrying');
+      const fresh = await refreshAndPersist();
+      if (fresh) {
+        token = fresh;
+        const retry = await fetch(pageUrl(page), { headers: authHeaders() });
+        if (retry.ok) { r = retry; }
+        else { fetchError = `HTTP ${retry.status} on page ${page} after token refresh`; break; }
+      } else {
+        fetchError = `HTTP 401 on page ${page} and the refresh token could not mint a new one`;
+        break;
+      }
+    }
+    if (!r.ok) {
+      fetchError = `HTTP ${r.status} on page ${page}` +
+        (r.status === 400 ? ' (Zoho rate limit — wait ~2 min and call again)' : '');
+      break;
+    }
+
+    const body = await r.json().catch(() => null);
+    const list = (Array.isArray(body) ? body : (body?.tasks || [])) as Record<string, any>[];
+    if (!list.length) { complete = true; break; }
+    scanned += list.length;
+
+    for (const t of list) {
+      const owners = (t.owners_and_work?.owners || []) as Record<string, any>[];
+      // Match on EMAIL only. Never on name: this portal has two people called Manish
+      // (Thakur / Rajwani) and two called Vidhi, and one of the Manishes leads a team.
+      // With reassign shipping, a name collision stops being a display bug and becomes
+      // a wrong WRITE to Zoho.
+      //
+      // v27.20: keep EVERY roster owner, not the first. 76% of tasks in this portal
+      // have more than one owner (mean 2.33, up to 6). .find() attributed a shared
+      // task to whichever owner Zoho happened to list first, so a task co-owned by,
+      // say, Manish Thakur and Krishna Hasnani would appear in exactly one swimlane
+      // and silently vanish from the other person's board. Co-ownership is how this
+      // firm actually works; the board must show it.
+      const mineAll = owners.filter((o) => rosterEmails.has(String(o.email || '').toLowerCase()));
+      if (!mineAll.length) continue;
+      const mine = mineAll[0];  // retained for the legacy single-owner fields
+      const st = t.status || {};
+      acc[String(t.id)] = {
+        id: String(t.id), name: t.name || '',
+        pid: String(t.project?.id || ''), pname: t.project?.name || '',
+        st: st.name || '', closed: !!st.is_closed_type,
+        due: t.end_date || '', pr: t.priority || '',
+        oz: String(mine.zpuid || ''), oe: String(mine.email || '').toLowerCase(),
+        on: mine.full_name || mine.name || '',
+        // Every roster owner of this task. The UI renders the task once per person,
+        // so a shared task legitimately appears in several swimlanes.
+        owners: mineAll.map((o) => ({
+          z: String(o.zpuid || ''),
+          e: String(o.email || '').toLowerCase(),
+          n: o.full_name || o.name || '',
+        })),
+        // Total owners including people outside the roster — lets the card show "+2"
+        // so a partner can see the work is shared before reassigning it.
+        oc: owners.length,
+        lm: t.last_modified_time_long || t.last_modified_time || null,
+        // v27.28: this read t.log_hours.log_hours — a key that DOES NOT EXIST on v3 —
+        // so it stored '' for all 6,613 tasks, and aggregating those empty strings was
+        // one step from reporting "your team does not log time in Zoho", a claim about
+        // how the firm works derived entirely from an extraction bug.
+        //
+        // EIGHTH v1/v3 divergence, probed: the two versions disagree on FORMAT as well
+        // as keys.
+        //   v1: {billable_hours:"0.0",  non_billable_hours:"0.0"}   decimal, no total
+        //   v3: {billable_hours:"00:00", non_billable_hours:"00:00", total_hours:"00:00"}  HH:MM
+        // Store the raw object and let the renderer decide — no lossy guess here.
+        lh: (t.log_hours && typeof t.log_hours === 'object')
+          ? { b: t.log_hours.billable_hours ?? '', n: t.log_hours.non_billable_hours ?? '', t: t.log_hours.total_hours ?? '' }
+          : (t.log_hours ?? ''),
+        pc: t.completion_percentage ?? 0,
+      };
+    }
+    if (list.length < 200) { complete = true; break; }
+  }
+
+  if (complete) {
+    const tasks = Object.values(acc);
+    const projects = [...new Set(tasks.map((t) => t.pid).filter(Boolean))];
+    const payload = JSON.stringify({
+      ready: true, built: new Date().toISOString(), resumeWarning: sweepResumeWarning,
+      pagesSwept: page, tasks, projects,
+      // Both numbers, each named — 76% of tasks are co-owned, so "tasks" and
+      // "assignments" are genuinely different figures and quoting one as the other is
+      // exactly the denominator error this project keeps making.
+      counts: {
+        tasks: tasks.length,                                                   // DISTINCT tasks
+        assignments: tasks.reduce((s, t) => s + (t.owners?.length || 1), 0),   // task×rosterOwner pairs
+        shared: tasks.filter((t) => (t.owners?.length || 1) > 1).length,
+        open: tasks.filter((t) => !t.closed).length,
+        projects: projects.length,
+        rosterSize: ALL_ROSTER.length,
+      },
+    });
+    await kvPut(DATA_KEY, payload, DATA_TTL);
+    await kvDelete(ACC_KEY);
+    await kvDelete(CUR_KEY);
+    await kvDelete(LOCK_KEY);
+    console.log(`[RosterSweep] COMPLETE — ${tasks.length} tasks, ${projects.length} projects, ${page} pages`);
+    return new NextResponse(payload, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'BUILT' } });
+  }
+
+  await kvPut(ACC_KEY, JSON.stringify(acc), 6 * 60 * 60);
+  await kvPut(CUR_KEY, JSON.stringify({ nextPage: page, found: Object.keys(acc).length }), 6 * 60 * 60);
+  // Released between chunks, not held across the whole sweep: each chunk is a separate
+  // request, and holding a lock across a client's pause would deadlock on any tab that
+  // was closed mid-sweep.
+  await kvDelete(LOCK_KEY);
+  const stalled = scanned === 0;
+  return NextResponse.json({
+    ready: false, complete: false, nextPage: page, resumeWarning: sweepResumeWarning,
+    scannedThisChunk: scanned, rosterTasksSoFar: Object.keys(acc).length,
+    // Say plainly when nothing moved. "Chunk done" on a zero-progress chunk is a
+    // success message for a failure.
+    stalled, fetchError,
+    message: stalled
+      ? `NO PROGRESS — ${fetchError || 'the first page returned nothing'}. The cursor did not advance; retry after the rate window clears.`
+      : "Chunk done. Call again with ?sweep=1 to continue. Wait ~2 min between chunks to stay under Zoho's rate window.",
+  }, { status: stalled ? 503 : 200 });
+}

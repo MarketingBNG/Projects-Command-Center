@@ -1,0 +1,41 @@
+// Zoho endpoint constants and the KV cache contract. Carried over from
+// public/_worker.js:24-53 unchanged — each of these is a documented live trap.
+
+export const ZOHO_PROJECTS_BASE = 'https://projectsapi.zoho.in/restapi';
+export const ZOHO_TOKEN_URL = 'https://accounts.zoho.in/oauth/v2/token';
+export const ZOHO_PORTAL = process.env.ZOHO_PORTAL_NAME || 'bngadvisorsprivateltd';
+
+// v27.9: v3 lives alongside v1 on the same token. Used ONLY for the project map,
+// where its stable field names (account/service/partner/projects_cf_0001) beat v1's
+// editable custom_fields labels. Tasks stay on v1 — the two versions do not share a
+// query grammar, and a contract verified on one does not transfer to the other.
+export const ZOHO_V3_BASE = 'https://projectsapi.zoho.in/api/v3';
+export const ZOHO_PORTAL_ID = '60037687374';
+
+// TASKS_QUERY ('?index=1&range=200') lived here and is gone. It existed to keep the
+// pre-warmer's cache key byte-identical to the browser's first-page task query — an
+// invariant that no longer has two sides. The browser makes ZERO Zoho task calls now:
+// app/api/roster-tasks/route.ts sweeps the portal-level v3 list server-side and the UI
+// reads the swept index. cacheKey/staleKey below are still live, but only for the
+// per-task GETs the proxy serves (comments and the like).
+
+// KV cache strategy:
+//   Primary cache  (zohocache:…) — 14 min TTL.  Matches the 15-min browser auto-poll.
+//   Stale backup   (zohostale:…) — 30 min TTL.  Served when primary expires + Zoho rate-limits.
+// Result: browsers NEVER trigger Zoho calls more than once per 14 min across all sessions.
+// Even on Zoho rate-limit, users get data from the stale backup instead of an error.
+export const ZOHO_CACHE_TTL = 14 * 60;
+export const ZOHO_STALE_TTL = 30 * 60;
+
+/** 55 min — comfortably inside Zoho's ~1 h access-token lifetime. */
+export const ACCESS_TOKEN_TTL = 3300;
+export const PROJECT_META_TTL = 12 * 60 * 60;
+export const AUDIT_TTL = 90 * 24 * 60 * 60;
+
+export const cacheKey = (subPath: string, search: string) => 'zohocache:' + subPath + search;
+export const staleKey = (subPath: string, search: string) => 'zohostale:' + subPath + search;
+
+/** Zoho signals throttling in the body, not the status code. */
+export function isRateLimited(body: string): boolean {
+  return body.includes('THROTTLES') || body.includes('Cannot execute more than');
+}

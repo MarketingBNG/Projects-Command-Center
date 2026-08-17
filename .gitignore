@@ -1,0 +1,70 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env*.local
+.data/
+
+# Prisma — the client is GENERATED (npm run build regenerates it), so committing it
+# would only produce merge conflicts and a stale copy that disagrees with the schema.
+lib/generated/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+.vercel
+*.tsbuildinfo
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+wrangler.toml
+
+# Client data - never commit. Seed at runtime from the Zoho API.
+data/
+*.xlsx
+task_export_*
+
+# Secrets
+*.pem
+*.key
+*.p12
+
+# Python tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs & runtime
+*.log
+npm-debug.log*
+yarn-error.log*
+pids/
+*.pid
+
+# Test / coverage output
+coverage/
+.nyc_output/
+
+# Claude Code (machine-local config; keep shared settings by un-ignoring below)
+.claude/
+!.claude/settings.json
+
+# Editor & OS
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Temp
+tmp/
+*.tmp
+*.bak
+~$*

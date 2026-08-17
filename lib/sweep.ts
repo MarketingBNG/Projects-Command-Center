@@ -1,0 +1,106 @@
+// Drives the portal sweep from the browser.
+//
+// WHY THE CLIENT DRIVES THIS. The sweep is ~5-7 chunks with a pause between them —
+// roughly 15 minutes of wall clock — because Zoho allows 100 requests per endpoint per
+// 2 minutes and a full pass is ~155 pages. No serverless function can hold that: the
+// platform caps a single invocation well below it. So something outside the request
+// has to carry the sequence, and the options were a scheduler or the client.
+//
+// The client won because a scheduler could not be relied on here (Vercel Hobby permits
+// one cron a day, which cannot finish a multi-chunk sweep either) and because the
+// client is the only party that actually knows whether anyone needs the data. An index
+// rebuilt at 03:00 for nobody costs the same Zoho budget as one rebuilt when someone
+// signs in.
+//
+// The server holds a lock (roster_sweep:lock), so several people signing in at once
+// produce one sweep, not several. A client that loses the lock is told 202 and waits.
+
+const CHUNK_PAUSE_MS = 20_000;   // between chunks; well inside Zoho's 2-min window
+const LOCKED_RETRY_MS = 8_000;   // someone else is sweeping — poll for their result
+const MAX_CHUNKS = 40;           // hard stop; a full sweep is ~7
+
+export interface SweepProgress {
+  /** 1-based chunk number this client has attempted. */
+  chunk: number;
+  /** Roster tasks accumulated so far, as last reported by the server. */
+  found: number;
+  /** True while waiting on another client's sweep. */
+  waiting: boolean;
+  message: string;
+}
+
+export interface SweepResult {
+  ok: boolean;
+  /** Set when the sweep could not finish; already human-readable. */
+  error?: string;
+}
+
+/**
+ * Runs the sweep to completion, reporting progress as it goes.
+ * Safe to call when a sweep is already running — it will wait for the other one.
+ */
+export async function runSweep(
+  onProgress: (p: SweepProgress) => void,
+  signal?: AbortSignal,
+): Promise<SweepResult> {
+  let found = 0;
+
+  for (let chunk = 1; chunk <= MAX_CHUNKS; chunk++) {
+    if (signal?.aborted) return { ok: false, error: 'Cancelled.' };
+
+    let r: Response;
+    try {
+      r = await fetch('/api/roster-tasks?sweep=1', { cache: 'no-store', signal });
+    } catch (e) {
+      if (signal?.aborted) return { ok: false, error: 'Cancelled.' };
+      return { ok: false, error: `Network error while building the index: ${(e as Error).message}` };
+    }
+
+    // 202 — another client holds the lock. Not an error; wait and look again.
+    if (r.status === 202) {
+      const d = await r.json().catch(() => ({}));
+      found = d?.progress?.found ?? found;
+      onProgress({ chunk, found, waiting: true, message: 'Another session is building the index…' });
+      await sleep(LOCKED_RETRY_MS, signal);
+      chunk--;   // that attempt did no work, so it does not count against MAX_CHUNKS
+      continue;
+    }
+
+    const d = await r.json().catch(() => null);
+
+    if (!r.ok && r.status !== 503) {
+      return { ok: false, error: d?.message || d?.error || `Index build failed (HTTP ${r.status}).` };
+    }
+    if (!d) return { ok: false, error: 'The server returned something unreadable.' };
+
+    if (d.ready || d.complete) {
+      onProgress({ chunk, found: d.counts?.tasks ?? found, waiting: false, message: 'Index ready.' });
+      return { ok: true };
+    }
+
+    // A chunk that scanned nothing did not advance the cursor. Say so and stop rather
+    // than looping — "chunk done" on a zero-progress chunk is a success message for a
+    // failure, which is the bug the server-side stall reporting was added to catch.
+    if (d.stalled) {
+      return { ok: false, error: d.message || 'The index build stopped making progress.' };
+    }
+
+    found = d.rosterTasksSoFar ?? found;
+    onProgress({
+      chunk, found, waiting: false,
+      message: `Building task index — ${found.toLocaleString()} tasks so far…`,
+    });
+
+    await sleep(CHUNK_PAUSE_MS, signal);
+  }
+
+  return { ok: false, error: `The index did not finish after ${MAX_CHUNKS} passes. Check /api/health.` };
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const id = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(id); resolve(); }, { once: true });
+  });
+}

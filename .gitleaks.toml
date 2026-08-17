@@ -1,0 +1,53 @@
+# gitleaks config — BNG Command Center
+#
+# Exists because a live team password reached public/_worker.js as a code comment
+# and is still in git history. The cheapest place to stop that is before the commit
+# object exists, not after it reaches GitHub.
+#
+# GitHub's own secret scanning is a paid add-on on private repos, so this is the
+# free layer that catches the same class of mistake.
+
+title = "BNG Command Center"
+
+[extend]
+useDefault = true   # keep gitleaks' built-in rules (AWS, GCP, Slack, generic keys…)
+
+[[rules]]
+id = "zoho-oauth-token"
+description = "Zoho OAuth access or refresh token"
+# Zoho tokens are '1000.' followed by long hex. Deliberately matches BOTH access and
+# refresh tokens — a leaked refresh token is worse, it does not expire.
+regex = '''1000\.[a-f0-9]{20,}\.?[a-f0-9]*'''
+tags = ["zoho", "oauth"]
+
+[[rules]]
+id = "zoho-client-secret"
+description = "Zoho client secret (40+ hex, as issued by api-console.zoho.in)"
+regex = '''(?i)(client[_-]?secret|ZOHO_CLIENT_SECRET)\s*[:=]\s*["']?[a-f0-9]{40,}'''
+tags = ["zoho", "secret"]
+
+[[rules]]
+id = "dashboard-password-assignment"
+description = "DASHBOARD_PASSWORD given a literal value"
+regex = '''(?i)DASHBOARD_PASSWORD\s*[:=]\s*["'][^"'\s]{4,}["']'''
+tags = ["password"]
+
+[[rules]]
+id = "cron-key-header-literal"
+description = "X-Cron-Key with a literal value — this is how the team password leaked"
+regex = '''(?i)X-Cron-Key\s*:\s*[^\s<>{$]{4,}'''
+tags = ["password"]
+
+[allowlist]
+description = "Paths and patterns that are not secrets"
+paths = [
+  '''\.gitleaks\.toml$''',           # this file describes the patterns
+  '''docs/.*\.md$''',                # docs describe the shapes, e.g. "1000.4RXST…"
+  '''tools/test_.*\.mjs$''',         # tests use obvious fakes: 1000.FAKE, TEST-PASSWORD
+]
+regexes = [
+  '''1000\.(FAKE|EVILTOKEN|EVILREFRESH|GOODTOKEN|GOODREFRESH|PARTNERTOKEN|PARTNERREFRESH|MEMBERTOKEN|STALE|FRESHTOKEN|REVOKED|SOMECODE|TESTCLIENTID|X|Y)''',
+  '''TEST-PASSWORD-NOT-REAL''',
+  '''REPLACE_ME''',
+  '''<the current DASHBOARD_PASSWORD>''',
+]

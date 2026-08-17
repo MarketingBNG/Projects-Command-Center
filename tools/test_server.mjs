@@ -1,0 +1,148 @@
+// Server-side invariants, tested against the ported modules.
+//
+// This replaces the parts of test_worker.mjs that survived the migration. That suite
+// ran the whole Cloudflare worker against an in-memory KV; the same logic now lives in
+// lib/{zoho,timelog-scope,permissions,cache,tasks}.ts, so each piece is tested where
+// it actually is. Deleted along with public/_worker.js.
+//
+// The two things worth protecting hardest are here:
+//   * scopeTimelogPayload — one cache key serves every viewer, so a scoping bug sends
+//     the whole roster's hours to a member. Data leak, not a display glitch.
+//   * the refresh error record — "no data" vs "token revoked 5 min ago" looked
+//     identical before, which is why the original outage was undiagnosable.
+
+import { scopeTimelogPayload } from '../lib/timelog-scope.ts';
+import { canWriteTask } from '../lib/permissions.ts';
+import { doRefresh, lastRefreshError } from '../lib/zoho.ts';
+import { cacheKey, staleKey, isRateLimited } from '../lib/cache.ts';
+
+let pass = 0, fail = 0;
+const t = (d, cond) => { if (cond) { pass++; console.log(`  PASS  ${d}`); } else { fail++; console.log(`  FAIL  ${d}`); } };
+const eq = (d, got, want) => t(`${d}  (${JSON.stringify(got)})`, JSON.stringify(got) === JSON.stringify(want));
+
+// ── A. Timelog scoping — the data-leak boundary ──────────────────────────────
+console.log('=== A. Timelog payload is scoped on the way OUT ===');
+const FULL = JSON.stringify({
+  window: { from: '2026-08-09', to: '2026-08-15', days: 7 },
+  complete: true,
+  roster: [
+    { email: 'akshay@usaindiacfo.com', name: 'Akshay Nahar',   hours: 10, logged: true },
+    { email: 'krishna@usaindiacfo.com', name: 'Krishna Hasnani', hours: 0, logged: false },
+    { email: 'shweta@usaindiacfo.com', name: 'Shweta Ramani',  hours: 0,  logged: false },
+    { email: 'dimple@usaindiacfo.com', name: 'Dimple Rajola',  hours: 36, logged: true },
+  ],
+  notLogged: ['Krishna Hasnani', 'Shweta Ramani'],
+  notAssessed: [{ name: 'Karan', reason: 'not a Zoho Projects user' }],
+});
+
+const scoped = (user) => JSON.parse(scopeTimelogPayload(FULL, user));
+
+{
+  const p = scoped({ email: 'akshay@usaindiacfo.com', role: 'partner' });
+  eq('partner sees all 4', p.roster.length, 4);
+  eq('partner scope label', p.scope, 'all');
+}
+{
+  const c = scoped({ email: 'nidhi.jain@usaindiacfo.com', role: 'controller' });
+  eq('controller sees all 4 (same as partner)', c.roster.length, 4);
+}
+{
+  // A MANAGER gets self only, deliberately — nothing in the UI draws a team-hours view
+  // for a leader, and data no view consumes should not leave the server.
+  const m = scoped({ email: 'shweta@usaindiacfo.com', role: 'manager' });
+  eq('manager sees only themselves', m.roster.map(r => r.name), ['Shweta Ramani']);
+  eq('manager scope label', m.scope, 'self');
+}
+{
+  const mem = scoped({ email: 'krishna@usaindiacfo.com', role: 'member' });
+  eq('member sees only themselves', mem.roster.map(r => r.name), ['Krishna Hasnani']);
+  t('member is NOT sent a colleague\'s hours', !JSON.stringify(mem).includes('Shweta'));
+  // Recomputed from the VISIBLE set — deriving it from the full roster would leak by
+  // omission: a member could count names they were never sent.
+  eq('notLogged recomputed from visible set', mem.notLogged, ['Krishna Hasnani']);
+  eq('notAssessed filtered to visible set', mem.notAssessed, []);
+}
+{
+  // An unidentified caller gets nothing. Absent identity must not default to "show all".
+  const anon = scoped(null);
+  eq('unidentified viewer sees nobody', anon.roster, []);
+  eq('unidentified scope label', anon.scope, 'unidentified');
+  eq('unidentified notLogged is empty', anon.notLogged, []);
+}
+{
+  // A payload that will not parse is passed through untouched rather than being
+  // replaced by an empty one — silently returning "nobody" would read as all-clear.
+  t('unparseable payload passes through', scopeTimelogPayload('not json', { email: 'x', role: 'partner' }) === 'not json');
+}
+
+// ── B. Member write permission ───────────────────────────────────────────────
+console.log('\n=== B. A member may only edit their own tasks ===');
+const task = (owner) => ({ zohoTaskId: '1', name: 'x', ownerName: owner, status: 'open', progress: 0, dueDate: '', id: '1' });
+const member = { email: 'krishna@usaindiacfo.com', name: 'Krishna Hasnani', role: 'member', team: 'CFO 3 · Manish' };
+const manager = { email: 'shweta@usaindiacfo.com', name: 'Shweta Ramani', role: 'manager', team: 'Digital Marketing' };
+const partner = { email: 'akshay@usaindiacfo.com', name: 'Akshay Nahar', role: 'partner', team: '' };
+
+t('member CAN edit their own task',        canWriteTask(member, task('Krishna Hasnani')) === true);
+t('member CANNOT edit a colleague\'s task', canWriteTask(member, task('Dimple Rajola')) === false);
+// The old canEditTask did a substring match on the owner's FIRST NAME, so a member
+// called Manish could edit any task owned by any other Manish in the portal.
+t('member CANNOT edit a same-first-name stranger', canWriteTask(
+  { ...member, name: 'Manish Thakur' }, task('Manish Rajwani')) === false);
+t('member CANNOT edit an unattributed task', canWriteTask(member, task('Zaphod Beeblebrox')) === false);
+t('manager CAN edit',  canWriteTask(manager, task('Dakshita Tanwar')) === true);
+t('partner CAN edit',  canWriteTask(partner, task('Anyone At All')) === true);
+
+// ── C. Cache keys and throttle detection ─────────────────────────────────────
+console.log('\n=== C. Cache keys are a pure function of path + query ===');
+// The TASKS_QUERY constant this used to pin is gone with the browser-side task fetch —
+// the sweep in /api/roster-tasks owns paging now and the UI makes no Zoho task calls.
+// What still matters is that a read and a write of the same request agree on the key.
+eq('primary key shape', cacheKey('/portal/p/projects/9/tasks/', '?index=1&range=200'),
+   'zohocache:/portal/p/projects/9/tasks/?index=1&range=200');
+eq('stale key shape', staleKey('/portal/p/projects/9/tasks/', '?index=1&range=200'),
+   'zohostale:/portal/p/projects/9/tasks/?index=1&range=200');
+eq('an empty query still keys cleanly', cacheKey('/portal/p/projects/9/tasks/', ''),
+   'zohocache:/portal/p/projects/9/tasks/');
+t('primary and stale keys differ', cacheKey('/a', '') !== staleKey('/a', ''));
+
+console.log('\n=== D. Zoho signals throttling in the BODY, not the status code ===');
+t('THROTTLES detected',              isRateLimited('{"error":{"code":"THROTTLES"}}') === true);
+t('"Cannot execute more than" detected', isRateLimited('Cannot execute more than 100 requests') === true);
+t('a normal payload is not throttled', isRateLimited('{"tasks":[]}') === false);
+t('an empty body is not throttled',    isRateLimited('') === false);
+
+// ── E. Refresh failures are RECORDED, never swallowed ────────────────────────
+console.log('\n=== E. A refresh failure names its reason ===');
+// Before v27 this returned `data.access_token || null`, so a revoked refresh token was
+// indistinguishable from a network blip — which is why the outage was undiagnosable.
+const realFetch = globalThis.fetch;
+const mockFetch = (body, status = 200) => {
+  globalThis.fetch = async () => ({ status, json: async () => body });
+};
+
+mockFetch({ access_token: '1000.NEWTOKEN' });
+t('a good refresh returns the token', await doRefresh('r', 'id', 'secret') === '1000.NEWTOKEN');
+t('a good refresh clears the error record', lastRefreshError() === null);
+
+// Zoho returns HTTP 200 with an {error} body for a revoked/invalid refresh token.
+mockFetch({ error: 'invalid_code' });
+t('a revoked token returns null', await doRefresh('r', 'id', 'secret') === null);
+t('...and records invalid_code',  lastRefreshError() === 'invalid_code');
+
+mockFetch({ error: 'invalid_client' });
+await doRefresh('r', 'id', 'secret');
+t('a bad client records invalid_client', lastRefreshError() === 'invalid_client');
+
+globalThis.fetch = async () => { throw new Error('socket hang up'); };
+t('a network error returns null', await doRefresh('r', 'id', 'secret') === null);
+t('...and records network_error', lastRefreshError() === 'network_error');
+
+t('no refresh token is refused before any call', await doRefresh('', 'id', 'secret') === null);
+t('...and records no_refresh_token',             lastRefreshError() === 'no_refresh_token');
+t('missing credentials are refused',  await doRefresh('r', '', '') === null);
+t('...and records no_client_credentials', lastRefreshError() === 'no_client_credentials');
+
+globalThis.fetch = realFetch;
+
+console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

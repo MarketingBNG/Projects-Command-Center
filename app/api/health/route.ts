@@ -1,0 +1,91 @@
+// Uptime / config probe. Port of public/_worker.js:1913-1976.
+//
+// The 503 is deliberate and must stay. v27.11: stale data is a FAILURE, not a
+// warning. A monitor that only checks for errors would have stayed silent for all 78
+// days of the original incident, because serving stale data succeeded — every request
+// returned 200 while the dashboard showed numbers that were months old. Staleness is
+// therefore a first-class failure condition here, and an external monitor watching
+// this endpoint must go red while the dashboard is quietly serving old numbers.
+
+import { NextResponse } from 'next/server';
+import { kvGet, redis } from '@/lib/redis';
+import { hasDb, prisma } from '@/lib/prisma';
+import { lastRefreshError } from '@/lib/zoho';
+
+export const dynamic = 'force-dynamic';
+
+// The browser polls every 15 min and the primary cache is 14 min, so anything beyond
+// ~90 min means nobody is successfully reaching Zoho.
+const STALE_AFTER_MIN = 90;
+
+export async function GET() {
+  const hasKv = !!redis();
+  const hasId = !!process.env.ZOHO_CLIENT_ID;
+  const hasSec = !!process.env.ZOHO_CLIENT_SECRET;
+  const hasGoogle = !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
+  const hasSecret = !!process.env.NEXTAUTH_SECRET;
+  const dbConfigured = hasDb();
+
+  // Reachability, not just configuration. An unreachable database does not break the
+  // dashboard — the leave list falls back to the Redis mirror and the audit log to its
+  // fallback sink — which is exactly why it needs saying out loud here: the degradation
+  // is invisible from the UI, and the cost of not noticing is a thin audit log.
+  let dbReachable: boolean | null = null;
+  if (dbConfigured) {
+    try { await prisma()!.$queryRaw`SELECT 1`; dbReachable = true; }
+    catch { dbReachable = false; }
+  }
+
+  // The access token is no longer stored — it is minted per request and lives only
+  // in the outgoing Authorization header (see lib/zoho.ts). So there is nothing to
+  // report as "stored", and the refresh token in the env is the whole answer to
+  // "can this recover". last_refresh_error below is what distinguishes a working
+  // refresh token from a revoked one.
+  const hasEnvRefresh = !!(process.env.ZOHO_REFRESH_TOKEN || '').trim();
+  const canSelfHeal = hasEnvRefresh;
+  // The database is REQUIRED for readiness: without it the leave list and the audit
+  // log have no durable home, and both were moved out of Redis precisely because a
+  // cache is not one.
+  const ready = hasKv && dbConfigured && hasId && hasSec && hasGoogle && hasSecret;
+
+  const lastOkRaw = hasKv ? await kvGet('last_data_ok') : null;
+  const lastOk = lastOkRaw ? Number(lastOkRaw) : null;
+  const ageMin = lastOk ? Math.round((Date.now() - lastOk) / 60000) : null;
+  const isStale = ageMin !== null && ageMin > STALE_AFTER_MIN;
+
+  // Plain-English verdict so a non-developer can read this page and act.
+  let verdict: string;
+  if (!ready)           verdict = 'Vercel setup incomplete — check the false values below.';
+  else if (dbReachable === false) verdict = 'DEGRADED: the database is unreachable. Leave edits will be refused and the audit log is falling back to Redis.';
+  else if (isStale)     verdict = `STALE: the dashboard has not successfully fetched Zoho data for ${ageMin} minutes. It may still be showing old data as if it were live.`;
+  else if (canSelfHeal) verdict = 'Healthy — a refresh token is set, so every request can mint its own Zoho token.';
+  else                  verdict = 'ACTION NEEDED: no Zoho refresh token. The Zoho service token must be re-issued.';
+
+  const ok = ready && canSelfHeal && !isStale && dbReachable !== false;
+
+  return NextResponse.json({
+    ok,
+    ts: new Date().toISOString(),
+    verdict,
+    checks: {
+      store_bound:          hasKv,
+      database_configured:  dbConfigured,
+      database_reachable:   dbReachable,
+      google_oauth_set:     hasGoogle,
+      nextauth_secret_set:  hasSecret,
+      client_id_set:        hasId,
+      client_secret_set:    hasSec,
+      refresh_token_in_env: hasEnvRefresh,
+      can_auto_recover:     canSelfHeal,
+      last_refresh_error:   lastRefreshError(),
+      data_age_minutes:     ageMin,
+      data_is_stale:        isStale,
+      stale_after_minutes:  STALE_AFTER_MIN,
+    },
+  }, {
+    // 503 when the dashboard cannot serve Zoho data, so uptime monitors alert on a
+    // dead token — not just on missing config.
+    status: ok ? 200 : 503,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}

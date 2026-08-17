@@ -1,0 +1,383 @@
+// Ported verbatim from public/index.html sections 1, 3B, 4 and 7.
+// Everything here is pure: no localStorage, no DOM. The identity that used to be
+// read from localStorage inside each function is now passed in as `user`, which is
+// what makes this file directly testable by tools/test_*.mjs.
+
+import type { CurrentUser, Member, Role, RosterEntry, Tab, Task } from './types.ts';
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 1 — ROLES CONFIG
+// Roles: "partner" = Akshay only | "controller" = Nidhi only
+// (full access, never labelled "partner") | "manager" | "member"
+// EXCLUDED firm partners (not on this dashboard):
+//   Naman Gangwal, Mandang Bal, Amit, Harish
+// ═══════════════════════════════════════════════════════════
+export const ROLES_CONFIG: {
+  partners: RosterEntry[];
+  controllers: RosterEntry[];
+  managers: RosterEntry[];
+  members: RosterEntry[];
+} = {
+  partners: [
+    { name: 'Akshay Nahar', initials: 'AN', email: 'akshay@usaindiacfo.com', role: 'partner', displayRole: 'Partner', team: null },
+  ],
+  controllers: [
+    // Controllers see ALL team members (full access, same as partner)
+    { name: 'Nidhi Jain', initials: 'NJ', email: 'nidhi.jain@usaindiacfo.com', role: 'controller', displayRole: 'Strategic Associate & Controller', team: null },
+  ],
+  // ── v27 org restructure (Aug 2026) ────────────────────────────────────────
+  // Every `name` and `zohoAlias` below was verified against the live Zoho
+  // Projects portal user list (94 users) on 2026-08-15 — not assumed.
+  //
+  // zohoAlias MUST be the exact Zoho display name. The owner matcher falls back
+  // to first-name matching, and this portal contains several people who share a
+  // first name (two Manishes, two Tanishas, two Nidhis, two Shwetas, two Gauravs,
+  // two Simrans). Exact aliases are what stop one person's client work appearing
+  // on another person's card.
+  managers: [
+    // ── CFO: three team leaders ──────────────────────────────────────────────
+    // Visibility model (confirmed by Akshay, Aug 2026):
+    //   Akshay (partner) + Nidhi Jain (controller) → every team member.
+    //   Team leader                                → everyone on their own team.
+    //   Team member                                → only themselves.
+    // Team membership alone drives a leader's scope, so these leaders need no
+    // can_see list. can_see is now purely ADDITIVE, for visibility that reaches
+    // outside a leader's own team (see Shweta below).
+    { name: 'Simran Teckchandani', initials: 'ST', email: 'simran@usaindiacfo.com', role: 'manager', displayRole: 'Team Leader — CFO', team: 'CFO 3 · Simran', reportsTo: 'Akshay Nahar', zohoAlias: 'Simran Teckchandani' },
+    { name: 'Khemchand', initials: 'KC', email: 'khemchand@usaindiacfo.com', role: 'manager', displayRole: 'Team Leader — CFO', team: 'CFO 3 · Khemchand', reportsTo: 'Akshay Nahar', zohoAlias: 'Khemchand .' },
+    { name: 'Manish Thakur', initials: 'MT', email: 'manish.singh@usaindiacfo.com', role: 'manager', displayRole: 'Team Leader — CFO', team: 'CFO 3 · Manish', reportsTo: 'Akshay Nahar', zohoAlias: 'Manish Thakur' },
+    // ── Digital Marketing ────────────────────────────────────────────────────
+    // Shweta heads Digital Marketing AND the Automation pair, who sit in their own
+    // team for display. can_see adds those two on top of her own team.
+    { name: 'Shweta Ramani', initials: 'SR', email: 'shweta@usaindiacfo.com', role: 'manager', displayRole: 'Head — Digital Marketing', team: 'Digital Marketing', reportsTo: 'Akshay Nahar', zohoAlias: 'Shweta Ramani', can_see: ['Karan', 'Lakshya Dadhich'] },
+  ],
+  members: [
+    // ── CFO 3 · Simran ───────────────────────────────────────────────────────
+    { name: 'Darshan Surana', initials: 'DS', email: 'darshan@usaindiacfo.com', role: 'member', team: 'CFO 3 · Simran', reportsTo: 'Simran Teckchandani', zohoAlias: 'Darshan Surana' },
+    { name: 'Dimple Rajola', initials: 'DR', email: 'dimple@usaindiacfo.com', role: 'member', team: 'CFO 3 · Simran', reportsTo: 'Simran Teckchandani', zohoAlias: 'Dimple Rajola' },
+    // ── CFO 3 · Khemchand ────────────────────────────────────────────────────
+    { name: 'Megha Jain', initials: 'MJ', email: 'megha.j@usaindiacfo.com', role: 'member', team: 'CFO 3 · Khemchand', reportsTo: 'Khemchand', zohoAlias: 'Megha Jain' },
+    { name: 'Shreya Jain', initials: 'SJ', email: 'shreya@usaindiacfo.com', role: 'member', team: 'CFO 3 · Khemchand', reportsTo: 'Khemchand', zohoAlias: 'Shreya Jain' },
+    // ── CFO 3 · Manish ───────────────────────────────────────────────────────
+    { name: 'Purvi Gandhi', initials: 'PG', email: 'purvi@usaindiacfo.com', role: 'member', team: 'CFO 3 · Manish', reportsTo: 'Manish Thakur', zohoAlias: 'Purvi Gandhi' },
+    { name: 'Aman Sharma', initials: 'AS', email: 'aman@usaindiacfo.com', role: 'member', team: 'CFO 3 · Manish', reportsTo: 'Manish Thakur', zohoAlias: 'Aman Sharma' },
+    { name: 'Krishna Hasnani', initials: 'KH', email: 'krishna@usaindiacfo.com', role: 'member', team: 'CFO 3 · Manish', reportsTo: 'Manish Thakur', zohoAlias: 'Krishna Hasnani' },
+    // ── Digital Marketing ────────────────────────────────────────────────────
+    { name: 'Dakshita Tanwar', initials: 'DT', email: 'dakshita@usaindiacfo.com', role: 'member', team: 'Digital Marketing', reportsTo: 'Shweta Ramani', zohoAlias: 'Dakshita Tanwar' },
+    // Akshay confirmed 15 Aug 2026 that tanisha.murkya@ IS her Zoho login — assessed
+    // normally now (a zero is a real signal, not a matching gap).
+    { name: 'Tanisha Murkya', initials: 'TM', email: 'tanisha.murkya@usaindiacfo.com', role: 'member', team: 'Digital Marketing', reportsTo: 'Shweta Ramani', zohoAlias: 'Tanisha Murkya' },
+    // ── Automation ───────────────────────────────────────────────────────────
+    // Karan signs in with marketing@usaindiacfo.com. NOTE: that address is NOT a
+    // member of the Zoho Projects portal (checked against all 94 users on
+    // 2026-08-15), so no Zoho task can be assigned to him and his card will read
+    // "No tasks" until someone adds him as a portal user. Login works regardless.
+    { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
+    { name: 'Lakshya Dadhich', initials: 'LD', email: 'lakshya@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Lakshya Dadhich' },
+  ],
+};
+
+export function teamColor(t: string | null | undefined): string {
+  if (!t) return '#22C55E';                       // partners / controllers
+  if (t === 'Digital Marketing') return '#F59E0B'; // amber
+  if (t === 'Automation') return '#EC4899';        // pink
+  if (t === 'CFO 3 · Simran') return '#4F6EF7';    // blue
+  if (t === 'CFO 3 · Khemchand') return '#8B5CF6'; // violet
+  if (t === 'CFO 3 · Manish') return '#06B6D4';    // cyan
+  return '#4F6EF7';
+}
+
+/** All team members, flat, with avatar colour — used for matching tasks to people. */
+export const ALL_MEMBERS: Member[] = [
+  ...ROLES_CONFIG.partners.map((m) => ({ ...m, color: '#22C55E' })),
+  ...ROLES_CONFIG.controllers.map((m) => ({ ...m, color: '#22C55E' })),
+  ...ROLES_CONFIG.managers.map((m) => ({ ...m, color: teamColor(m.team) })),
+  ...ROLES_CONFIG.members.map((m) => ({ ...m, color: teamColor(m.team) })),
+];
+
+export const ALL_ROSTER: RosterEntry[] = [
+  ...ROLES_CONFIG.partners,
+  ...ROLES_CONFIG.controllers,
+  ...ROLES_CONFIG.managers,
+  ...ROLES_CONFIG.members,
+];
+
+export function initials2(n: string | null | undefined): string {
+  return (n || '?').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+}
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 3B — PERMISSIONS
+// ═══════════════════════════════════════════════════════════
+// The old PERMISSIONS matrix (a 4×9 table behind a can(role, action) lookup) is gone:
+// nothing ever called can(). Every gate in the app asks the question directly —
+// isFullAccess / isManager here, canWriteTask in lib/permissions.ts, and canWrite on
+// the server. A permission table that no call site consults is not a policy, it is a
+// second opinion waiting to disagree with the code that actually decides.
+export const isManager = (r: Role | null) => r === 'manager';
+export const isMember = (r: Role | null) => r === 'member';
+/** True for both partner AND controller (Akshay and Nidhi). */
+export const isFullAccess = (r: Role | null) => r === 'partner' || r === 'controller';
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 4 — IDENTITY LOOKUP
+// ═══════════════════════════════════════════════════════════
+export function getDisplayLabel(role: Role | null, name: string, key: string): string {
+  const first = (name || '').split(' ')[0];
+  const map: Record<string, Record<string, string>> = {
+    partner: {
+      roleTitle: 'Partner', alertsTab: 'Partner Alerts', flagButton: 'Flag for Partner Review',
+      escalatedTo: 'Escalated to Partner', alertTag: '[Partner Alert]',
+      bypassTitle: 'Partner Emergency Access', settingsTitle: 'Partner Settings',
+      greeting: 'Good morning, ' + first,
+    },
+    controller: {
+      roleTitle: 'Strategic Associate & Controller', alertsTab: 'Alerts Inbox',
+      flagButton: 'Flag for Review', escalatedTo: 'Escalated to Controller',
+      alertTag: '[Controller Alert]', bypassTitle: 'Controller Emergency Access',
+      settingsTitle: 'Settings', greeting: 'Good morning, ' + first,
+    },
+  };
+  return (map[role ?? ''] || map.partner)[key] || '';
+}
+
+/** Finds a user by email across all role arrays, with cross-domain fallback. */
+export function findUserByEmail(inputEmail: string): RosterEntry | null {
+  const email = (inputEmail || '').toLowerCase().trim();
+  const all = ALL_ROSTER;
+  // Exact match first
+  let match = all.find((u) => (u.email || '').toLowerCase() === email);
+  if (match) return match;
+  // Domain alias fallback (bngadvisors ↔ usaindiacfo)
+  match = all.find((u) => {
+    const ue = (u.email || '').toLowerCase();
+    return ue.replace('@bngadvisors.com', '@usaindiacfo.com') === email ||
+           ue.replace('@usaindiacfo.com', '@bngadvisors.com') === email;
+  });
+  if (match) return match;
+  // Local-part prefix fallback: nidhi@ ↔ nidhi.jain@ (same domain)
+  const [local, domain] = email.split('@');
+  if (domain === 'usaindiacfo.com' && local) {
+    match = all.find((u) => {
+      const [uLocal, uDomain] = (u.email || '').toLowerCase().split('@');
+      if (uDomain !== 'usaindiacfo.com') return false;
+      return uLocal === local || uLocal.startsWith(local + '.') || local.startsWith(uLocal + '.');
+    });
+  }
+  return match || null;
+}
+
+// v27.3: tightened. The old last-resort rule matched if ANY name part of a roster
+// member appeared anywhere in the owner string, so a task owned by "Nidhi Kalani"
+// (not on the roster) matched roster member "Nidhi Jain", and "Shweta Gupta"
+// matched "Shweta Ramani" — attributing one person's work to another.
+//
+// normalizeZohoTask already resolves ownerName to the roster display name whenever
+// it identifies the owner (now by email), so the exact branch below is the normal
+// path. Anything reaching the looser branches is an owner we could not identify;
+// for those we match only an UNAMBIGUOUS first name, otherwise return null so the
+// task stays unattributed rather than being shown against the wrong person.
+export function matchMemberByName(nameStr: string | null | undefined): Member | null {
+  if (!nameStr) return null;
+  const n = nameStr.toLowerCase().trim();
+
+  const exact = ALL_MEMBERS.find((x) => x.name.toLowerCase() === n ||
+                                        (x.zohoAlias && x.zohoAlias.toLowerCase() === n));
+  if (exact) return exact;
+
+  // Same rule as _matchOwner: only a BARE first name may fall back. A two-part name
+  // that failed the exact check is a different person — "Shweta Gupta" must not
+  // resolve to roster member "Shweta Ramani".
+  if (n.includes(' ')) return null;
+
+  if (n.length > 2) {
+    const hits = ALL_MEMBERS.filter((x) => {
+      const xF = x.name.toLowerCase().split(' ')[0];
+      const aF = x.zohoAlias ? x.zohoAlias.toLowerCase().split(' ')[0] : '';
+      return xF === n || aF === n;
+    });
+    if (hits.length === 1) return hits[0];
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════
+// OWNER RESOLUTION (was _matchOwner, nested inside normalizeZohoTask)
+// ═══════════════════════════════════════════════════════════
+// Why this is shaped the way it is: Zoho's owner objects carry an inconsistent
+// `name` — verified live on 2026-08-15, the same portal returns "Manish" (bare
+// first name) on one task and "Krishna Hasnani" (full name) on another. A naive
+// first-name fallback MISATTRIBUTES whenever two people share a first name, and
+// this portal has several such pairs:
+//   Manish Thakur / Manish Rajwani · Simran Teckchandani / Simran Sadnani
+//   Nidhi Jain / Nidhi Kalani · Shweta Ramani / Shweta Gupta
+//   Tanisha Murkya / Tanisha Khandelwal · Gaurav Daiya / Gaurav Bansal
+// A task owned by Manish Rajwani would land on Manish Thakur's card — one person's
+// client work shown against another's name. Exact zohoAlias values do NOT prevent
+// this alone, because the alias never matches a bare "Manish".
+//
+// Zoho does supply owner.email, which is exact and unique. Order of preference:
+//   1. email          (authoritative)
+//   2. full_name/name exactly equal to a roster name or zohoAlias
+//   3. first name ONLY when it resolves to exactly one roster member
+// If a first name is ambiguous we return null rather than guess — an unattributed
+// task is recoverable; a task shown against the wrong person is not.
+export interface ZohoOwner {
+  email?: string;
+  name?: string;
+  full_name?: string;
+  zpuid?: string;
+  id?: string;
+}
+
+export function matchOwner(ownerObj: ZohoOwner | string | null | undefined): Member | null {
+  const users = ALL_MEMBERS;
+  const o = (typeof ownerObj === 'string' ? { name: ownerObj } : ownerObj) || {};
+
+  const oEmail = String(o.email || '').trim().toLowerCase();
+  if (oEmail) {
+    const byEmail = users.find((u) => (u.email || '').toLowerCase() === oEmail);
+    if (byEmail) return byEmail;
+    // An owner with an email we don't hold is someone outside the roster.
+    // Do NOT fall through to name matching — that is exactly how Manish Rajwani
+    // ends up on Manish Thakur's card.
+    return null;
+  }
+
+  const full = String(o.full_name || '').trim().toLowerCase();
+  const nm = String(o.name || '').trim().toLowerCase();
+  const cands = [full, nm].filter(Boolean);
+  if (!cands.length) return null;
+
+  for (const c of cands) {
+    const exact = users.find((u) => u.name.toLowerCase() === c ||
+                                    (u.zohoAlias && u.zohoAlias.toLowerCase() === c));
+    if (exact) return exact;
+  }
+
+  // First-name fallback is ONLY safe when Zoho gave us a bare first name with no
+  // surname (it really does send just "Manish"). If a surname IS present and the
+  // exact check above already failed, this is a DIFFERENT person: "Nidhi Kalani"
+  // must not collapse onto roster member "Nidhi Jain" merely because she is the
+  // only "Nidhi" on the roster. Requiring a single token is what separates
+  // "Zoho abbreviated the name" from "this is somebody else".
+  const best = full || nm;
+  if (best.includes(' ')) return null;
+
+  if (best.length > 3) {
+    const hits = users.filter((u) => {
+      const uF = u.name.toLowerCase().split(' ')[0];
+      const aF = u.zohoAlias ? u.zohoAlias.toLowerCase().split(' ')[0] : '';
+      return uF === best || aF === best;
+    });
+    if (hits.length === 1) return hits[0];  // unambiguous
+    if (hits.length > 1) {
+      console.warn('[matchOwner] ambiguous first name, refusing to guess:', best, hits.map((h) => h.name));
+    }
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 7 — TASK FILTERING BY ROLE
+// ═══════════════════════════════════════════════════════════
+/** Check if a member name matches any entry in a can_see list. */
+export function canSeeMatch(memberName: string, canSeeList: string[] | undefined): boolean {
+  if (!canSeeList || !canSeeList.length) return false;
+  const mL = (memberName || '').toLowerCase();
+  return canSeeList.some((n) => {
+    const nL = n.toLowerCase();
+    return mL === nL || mL.startsWith(nL.split(' ')[0]) || nL.startsWith(mL.split(' ')[0]);
+  });
+}
+
+export function getTrackedTasks(tasks: Task[], user: CurrentUser): Task[] {
+  // Partners + Controllers: see all tracked team members
+  if (isFullAccess(user.role)) {
+    return tasks.filter((t) => matchMemberByName(t.ownerName) !== null);
+  }
+  if (isManager(user.role)) {
+    const canSee = user.can_see || [];
+    return tasks.filter((t) => {
+      const m = matchMemberByName(t.ownerName);
+      if (!m) return false;
+      if (m.team === user.team) return true;  // own team
+      return canSeeMatch(m.name, canSee);     // cross-team visibility
+    });
+  }
+  // Member: own tasks + anyone in can_see list
+  const canSee = user.can_see || [];
+  return tasks.filter((t) => {
+    const m = matchMemberByName(t.ownerName);
+    if (!m) return false;
+    if (m.name === user.name) return true;  // own tasks
+    return canSeeMatch(m.name, canSee);     // delegated visibility
+  });
+}
+
+export function getOwnTasks(tasks: Task[], user: CurrentUser): Task[] {
+  return tasks.filter((t) => {
+    const m = matchMemberByName(t.ownerName);
+    return !!m && m.name === user.name;
+  });
+}
+
+/**
+ * Board rows the viewer may see, grouped by team, in roster order.
+ * Mirrors the timelog/visibility model: partner+controller → everyone;
+ * manager → own team (+ can_see); member → self. Was visibleBoardMembers
+ * at index.html:3783.
+ */
+export function visibleBoardMembers(user: CurrentUser): Record<string, Member[]> {
+  const roster = ALL_MEMBERS.filter((m) => m.role === 'manager' || m.role === 'member');
+  let vis: Member[];
+  if (isFullAccess(user.role)) vis = roster;
+  else if (isManager(user.role)) {
+    vis = roster.filter((m) => m.team === user.team ||
+                               canSeeMatch(m.name, user.can_see || []) ||
+                               m.name === user.name);
+  } else {
+    vis = roster.filter((m) => m.name === user.name);
+  }
+  const byTeam: Record<string, Member[]> = {};
+  vis.forEach((m) => { (byTeam[m.team || 'Other'] ||= []).push(m); });
+  return byTeam;
+}
+
+// ═══════════════════════════════════════════════════════════
+// TAB SET BY ROLE (was getTabsForRole)
+// ═══════════════════════════════════════════════════════════
+export function getTabsForRole(role: Role | null, name: string): Tab[] {
+  if (isFullAccess(role)) return [
+    { id: 'board',    label: 'Board',                                  icon: '🗂️' },
+    { id: 'active',   label: 'Active Now',                             icon: '⚡' },
+    { id: 'today',    label: 'Today',                                  icon: '☀️' },
+    { id: 'tomorrow', label: 'Tomorrow',                               icon: '🌅' },
+    { id: 'week',     label: 'This Week',                              icon: '📅' },
+    { id: 'overdue',  label: 'Pending / Overdue',                      icon: '🔴' },
+    { id: 'stalled',  label: 'Gone Quiet (14d+)',                      icon: '🕸️' },
+    { id: 'alerts',   label: getDisplayLabel(role, name, 'alertsTab'), icon: '🔔' },
+    { id: 'all',      label: 'All Tasks',                              icon: '📋' },
+    { id: 'undated',  label: 'No Due Date',                            icon: '📌' },
+  ];
+  if (isManager(role)) return [
+    { id: 'board',    label: 'Board',            icon: '🗂️' },
+    { id: 'active',   label: 'Active Now',       icon: '⚡' },
+    { id: 'today',    label: 'Today',            icon: '☀️' },
+    { id: 'tomorrow', label: 'Tomorrow',         icon: '🌅' },
+    { id: 'week',     label: 'This Week',        icon: '📅' },
+    { id: 'overdue',  label: 'Pending / Overdue', icon: '🔴' },
+    { id: 'stalled',  label: 'Gone Quiet (14d+)', icon: '🕸️' },
+    { id: 'all',      label: 'All Tasks',        icon: '📋' },
+    { id: 'undated',  label: 'No Due Date',      icon: '📌' },
+  ];
+  return [
+    { id: 'board',    label: 'My Board',       icon: '🗂️' },
+    { id: 'active',   label: 'My Active Work', icon: '⚡' },
+    { id: 'today',    label: 'My Tasks Today', icon: '☀️' },
+    { id: 'week',     label: 'My Week',        icon: '📅' },
+    { id: 'overdue',  label: 'My Pending',     icon: '🔴' },
+    { id: 'all',      label: 'All My Tasks',   icon: '📋' },
+    { id: 'undated',  label: 'No Due Date',    icon: '📌' },
+  ];
+}

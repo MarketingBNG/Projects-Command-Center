@@ -1,0 +1,66 @@
+// Prisma Postgres — the durable store, for the two things that were never safe in a
+// cache. Everything else (the 14min/30min Zoho response cache, the swept task index,
+// the project map, the sweep lock) stays in Redis: it is derived from Zoho and
+// regenerates itself, and the sweep lock NEEDS Redis' atomic SET NX.
+//
+// What moved here and why:
+//   LeaveEntry — user-entered, existed nowhere else, and was stored with NO TTL in a
+//     store that is allowed to evict. Losing it does not degrade a cache; it makes the
+//     no-log alert name someone who was on approved leave, which is the one failure
+//     that feature must never make.
+//   AuditEvent — a 90-day write log. The Redis version rewrote the whole day's JSON
+//     array on every append, so two concurrent writes could lose one silently. A row
+//     per event removes that race and the value-size cap along with it.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+// Prisma 7 no longer accepts `url` here. The migrate/introspect URL lives in
+// prisma.config.ts; the runtime client gets its URL from lib/prisma.ts.
+datasource db {
+  provider = "postgresql"
+}
+
+/// One approved-leave row. Partner/controller only — see app/api/timelogs/leave.
+model LeaveEntry {
+  id String @id @default(cuid())
+
+  email String
+
+  /// Deliberately STRINGS, not DateTime. Every reader compares these as plain
+  /// YYYY-MM-DD (overlap = from <= winTo && to >= winFrom) and a DateTime would drag
+  /// a timezone into a question that has none: "was this person off on the 14th" must
+  /// not depend on the server's offset. The API re-validates the shape on read anyway.
+  fromDay String @db.VarChar(10)
+  toDay   String @db.VarChar(10)
+
+  reason String @default("") @db.VarChar(120)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@map("leave_entry")
+}
+
+/// One write against a Zoho record. Read back by app/api/audit.
+model AuditEvent {
+  id String @id @default(cuid())
+
+  ts     DateTime
+  actor  String
+  method String   @db.VarChar(10)
+  path   String
+
+  /// Field NAMES only. The values can carry client task content, and an audit log must
+  /// not become a second copy of the data it is protecting.
+  fields String
+  ip     String   @db.VarChar(64)
+
+  /// Retention is enforced by the sweep in lib/audit.ts, not by a TTL — Postgres has
+  /// none. 90 days, unchanged from the old AUDIT_TTL.
+  @@index([ts])
+  @@map("audit_event")
+}
