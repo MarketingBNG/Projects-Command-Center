@@ -10,6 +10,9 @@
 import { createContext, useContext, useMemo, useReducer } from 'react';
 import type { Task } from './types.ts';
 
+// flagTargetTaskId / the 'flagTarget' action were removed. They were dead twice over:
+// AppShell tracked the flag target in local useState and never dispatched this, and the
+// flag feature itself only ever appeared for members, who cannot write to Zoho.
 export interface AppState {
   tasks: Task[];
   /** true once at least one successful Zoho fetch has occurred */
@@ -18,7 +21,6 @@ export interface AppState {
   selectedTaskId: string | null;
   lastSync: number | null;
   eodDismissed: boolean;
-  flagTargetTaskId: string | null;
   collapsedTeams: Set<string>;
   weekViewMode: 'kanban' | 'day';
   // v27.40 swimlane board (read-only). Movement (drag/plan) is a deliberate LATER
@@ -36,7 +38,6 @@ export const initialState: AppState = {
   selectedTaskId: null,
   lastSync: null,
   eodDismissed: false,
-  flagTargetTaskId: null,
   collapsedTeams: new Set(),
   weekViewMode: 'kanban',
   boardFilter: 'focus',
@@ -49,7 +50,6 @@ export type Action =
   | { type: 'switchTab'; tab: string }
   | { type: 'selectTask'; id: string | null }
   | { type: 'dismissEod' }
-  | { type: 'flagTarget'; id: string | null }
   | { type: 'toggleTeam'; team: string }
   | { type: 'weekView'; mode: 'kanban' | 'day' }
   | { type: 'boardFilter'; filter: string }
@@ -68,7 +68,6 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'switchTab':     return { ...s, activeTab: a.tab };
     case 'selectTask':    return { ...s, selectedTaskId: a.id };
     case 'dismissEod':    return { ...s, eodDismissed: true };
-    case 'flagTarget':    return { ...s, flagTargetTaskId: a.id };
     case 'toggleTeam':    return { ...s, collapsedTeams: toggle(s.collapsedTeams, a.team) };
     case 'weekView':      return { ...s, weekViewMode: a.mode };
     // Changing the filter resets the expanded cells: the "+N more" keys refer to a

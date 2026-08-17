@@ -14,8 +14,7 @@
 
 import { useEffect, useState } from 'react';
 import { progColor, statLabel } from '@/lib/format';
-import { canWriteTask } from '@/lib/permissions';
-import { isFullAccess, isMember } from '@/lib/roles';
+import { canWrite, isFullAccess } from '@/lib/roles';
 import { toIsoDate } from '@/lib/zoho-date';
 import type { CurrentUser, Task } from '@/lib/types';
 
@@ -32,14 +31,13 @@ function safeZohoUrl(raw: string | undefined): string {
 }
 
 export default function DetailPanel({
-  task, user, crmUrl, onClose, onSave, onFlag, onToggleUrgent,
+  task, user, crmUrl, onClose, onSave, onToggleUrgent,
 }: {
   task: Task | null;
   user: CurrentUser;
   crmUrl?: string;
   onClose: () => void;
   onSave: (patch: { progress: number; status: string; description: string; dueDate: string }) => void;
-  onFlag: (id: string) => void;
   onToggleUrgent: (task: Task) => void;
 }) {
   const [progress, setProgress] = useState(0);
@@ -70,7 +68,10 @@ export default function DetailPanel({
 
   if (!task) return <div id="detail-panel" />;
 
-  const canEdit = canWriteTask(user, task);
+  // canWrite, not the old canWriteTask. That helper claimed a member could edit their
+  // own task, which the server has never permitted — so these inputs rendered enabled
+  // for a member and the save 403'd. Members are read-only here, as the hierarchy says.
+  const canEdit = canWrite(user.role);
   const zohoUrl = safeZohoUrl(task.zohoUrl);
   const crm = safeZohoUrl(crmUrl);
   const isUrgent = String(task.priority || '').toLowerCase() === 'high';
@@ -189,14 +190,19 @@ export default function DetailPanel({
       </div>
 
       <div className="dp-actions" id="dp-actions">
+        {/* Greyed-out inputs with no explanation read as a bug. Say why, and point at
+            the place the person genuinely can act — they have their own Zoho login and
+            their own rights there; it is only this dashboard that is a viewer. */}
+        {!canEdit && (
+          <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5, width: '100%' }}>
+            Read-only view. Update this task in Zoho Projects — use ↗ Open in Zoho.
+          </div>
+        )}
         {canEdit && task.zohoTaskId && (
           <button className="btn primary" onClick={() => onSave({ progress, status, description: notes, dueDate })}>⬆ Sync to Zoho</button>
         )}
         {zohoUrl && (
           <a className="btn" href={zohoUrl} target="_blank" rel="noopener noreferrer">↗ Open in Zoho</a>
-        )}
-        {isMember(user.role) && canEdit && (
-          <button className="btn" onClick={() => onFlag(task.zohoTaskId)}>🚩 Flag for Review</button>
         )}
         {/* v27.6: the urgent flag writes Zoho's native `priority`, so the signal is
             visible and filterable inside Zoho Projects itself rather than trapped in

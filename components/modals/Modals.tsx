@@ -1,16 +1,15 @@
 'use client';
 
-// Ports of openFlagModal/submitFlag (index.html:4228-4244), openTaskModal and its two
-// forms (:4246-4290), and the leave editor (:3218-3280).
+// Ports of openTaskModal (index.html:4246-4290) and the leave editor (:3218-3280).
+// The flag modal that used to live here is gone — see the note below.
 //
-// All three use the shared .overlay/.modal classes so the blur, the scale(.95)→scale(1)
+// Both use the shared .overlay/.modal classes so the blur, the scale(.95)→scale(1)
 // transition and the backdrop are unchanged. `show` is a class, not a mount/unmount —
 // removing the element instead of toggling the class would skip the transition.
 
 import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '../Toast';
-import { isMember } from '@/lib/roles';
-import type { CurrentUser, ProjectMetaRow, Task } from '@/lib/types';
+import type { ProjectMetaRow } from '@/lib/types';
 
 function Overlay({ id, show, onClose, children, width }: {
   id: string; show: boolean; onClose: () => void; children: React.ReactNode; width?: number;
@@ -22,50 +21,12 @@ function Overlay({ id, show, onClose, children, width }: {
   );
 }
 
-// ── Flag for review ──────────────────────────────────────────────────────────
-export function FlagModal({
-  task, show, user, onClose, onSubmit,
-}: {
-  task: Task | null; show: boolean; user: CurrentUser;
-  onClose: () => void; onSubmit: (task: Task, comment: string) => Promise<void>;
-}) {
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-  useEffect(() => { if (show) setNote(''); }, [show]);
-
-  const submit = async () => {
-    if (!note.trim()) { toast('Please describe what you need', 'warn'); return; }
-    if (!task) return;
-    setBusy(true);
-    try {
-      await onSubmit(task, `[PARTNER REVIEW NEEDED] ${user.name}: ${note.trim()}`);
-      toast('Flagged — Akshay and Nidhi will see this comment.', 'success');
-      onClose();
-    } catch (e) {
-      toast('Could not flag: ' + (e as Error).message, 'error');
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <Overlay id="flag-modal" show={show} onClose={onClose}>
-      <h3>🚩 Flag for Review</h3>
-      <div className="form-row">
-        <label>What do you need?</label>
-        <textarea id="flag-note" rows={4} value={note} onChange={(e) => setNote(e.target.value)}
-          placeholder="Describe what is blocking you or what decision you need…" />
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
-        This posts a comment on the Zoho task, so it is visible in Zoho Projects too —
-        not only on this dashboard.
-      </div>
-      <div className="modal-actions">
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy} onClick={submit}>{busy ? 'Sending…' : 'Send'}</button>
-      </div>
-    </Overlay>
-  );
-}
+// ── Flag for review: REMOVED ─────────────────────────────────────────────────
+// FlagModal lived here. Its only trigger was a button gated on isMember() in
+// DetailPanel, and a member cannot write to Zoho at all (WRITE_ROLES in lib/roles.ts),
+// so submitting it always returned 403. Unreachable for everyone who can write, broken
+// for everyone who could see it. Escalation happens in Zoho Projects, where a member
+// has their own rights, rather than through a dashboard that is a viewer for them.
 
 // ── Create / request a task ──────────────────────────────────────────────────
 export interface NewTask {
@@ -81,16 +42,14 @@ export interface NewTask {
 const PICKER_LIMIT = 8;
 
 export function TaskModal({
-  show, user, projects, onClose, onSubmit,
+  show, projects, onClose, onSubmit,
 }: {
   show: boolean;
-  user: CurrentUser;
   /** /api/projects/meta, already in memory in AppShell. */
   projects: Record<string, ProjectMetaRow>;
   onClose: () => void;
   onSubmit: (t: NewTask) => Promise<void>;
 }) {
-  const member = isMember(user.role);
   const [form, setForm] = useState<NewTask>({ name: '', due: '', priority: '', description: '' });
   const [busy, setBusy] = useState(false);
   const [projQuery, setProjQuery] = useState('');
@@ -130,11 +89,11 @@ export function TaskModal({
     if (!form.projectId) { toast('Pick the project this task belongs to', 'warn'); return; }
     setBusy(true);
     try {
-      // A member's submission is prefixed so it lands on the partner Alerts tab as a
-      // request rather than as work already assigned. getAlertTasks keys off exactly
-      // this string — change one and you must change the other.
-      await onSubmit(member ? { ...form, name: `[Requested] ${form.name.trim()}` } : form);
-      toast(member ? 'Request sent' : 'Task created', 'success');
+      // The "[Requested] " prefix branch is gone with the member mode. getAlertTasks
+      // still recognises that prefix, so any such task already in Zoho keeps showing on
+      // the Alerts tab — this modal simply no longer creates one.
+      await onSubmit(form);
+      toast('Task created', 'success');
       onClose();
     } catch (e) {
       toast('Could not save: ' + (e as Error).message, 'error');
@@ -143,11 +102,11 @@ export function TaskModal({
 
   return (
     <Overlay id="task-modal" show={show} onClose={onClose}>
-      <h3 id="task-modal-title">{member ? 'Request a Task' : 'Create New Task'}</h3>
+      <h3 id="task-modal-title">Create New Task</h3>
       <div id="task-modal-body">
         <div className="form-row">
-          <label>{member ? 'What needs to be done?' : 'Task name'}</label>
-          <textarea rows={member ? 3 : 2} value={form.name} onChange={(e) => set('name', e.target.value)}
+          <label>Task name</label>
+          <textarea rows={2} value={form.name} onChange={(e) => set('name', e.target.value)}
             placeholder="Describe the task…" />
         </div>
 
@@ -226,11 +185,11 @@ export function TaskModal({
         </div>
 
         <div className="form-row">
-          <label>{member ? 'Preferred Deadline' : 'Due date'}</label>
+          <label>Due date</label>
           <input type="date" value={form.due} onChange={(e) => set('due', e.target.value)} />
         </div>
         <div className="form-row">
-          <label>{member ? 'Priority (your view)' : 'Priority'}</label>
+          <label>Priority</label>
           <select value={form.priority} onChange={(e) => set('priority', e.target.value)}>
             <option value="">None</option>
             <option value="High">High</option>
@@ -239,30 +198,20 @@ export function TaskModal({
           </select>
         </div>
         <div className="form-row">
-          <label>{member ? 'Any Notes' : 'Description'}</label>
+          <label>Description</label>
           <textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)}
             placeholder="Optional context…" />
         </div>
-        {member && (
-          <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
-            This is a request, not an assignment — it is created in Zoho tagged
-            <b> [Requested]</b> and appears on the partner alerts list for someone to pick
-            up. Members are read-only in Zoho Projects, so if the save is refused, ask
-            your team leader to create it. Said here rather than discovered after typing.
-          </div>
-        )}
-        {!member && (
-          <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
-            The task is created unassigned. Reassignment is disabled dashboard-wide
-            (it would strip the other owners off a co-owned task), so pick the owner in
-            Zoho Projects.
-          </div>
-        )}
+        <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
+          The task is created unassigned. Reassignment is disabled dashboard-wide
+          (it would strip the other owners off a co-owned task), so pick the owner in
+          Zoho Projects.
+        </div>
       </div>
       <div className="modal-actions">
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={busy} onClick={submit}>
-          {busy ? 'Saving…' : member ? 'Send Request' : 'Create Task'}
+          {busy ? 'Saving…' : 'Create Task'}
         </button>
       </div>
     </Overlay>

@@ -17,10 +17,12 @@ function badgeClass(id: string): string {
 }
 
 export default function Sidebar({
-  user, alertCount, onAddTask, onOpenSettings, onSignOut,
+  user, alertCount, canCreate, onAddTask, onOpenSettings, onSignOut,
 }: {
   user: CurrentUser;
   alertCount: number;
+  /** False for members, who cannot write to Zoho at all. */
+  canCreate: boolean;
   onAddTask: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
@@ -80,9 +82,14 @@ export default function Sidebar({
           <div className="u-name">{user.name}</div>
           <div className="u-role">{roleLabel}</div>
         </div>
-        <div className="sb-action" onClick={onAddTask}>
-          {full || manager ? `➕ ${manager ? 'Add Task for My Team' : 'Add Task'}` : '📝 Request a Task'}
-        </div>
+        {/* "📝 Request a Task" used to sit here for members. It opened a form whose
+            save could only ever 403 — members are read-only in Zoho (WRITE_ROLES).
+            An action that cannot succeed is worse than an absent one. */}
+        {canCreate && (
+          <div className="sb-action" onClick={onAddTask}>
+            ➕ {manager ? 'Add Task for My Team' : 'Add Task'}
+          </div>
+        )}
         {full && <div className="sb-action" onClick={onOpenSettings}>⚙️ Settings</div>}
         <div className="sb-action" onClick={onSignOut}>🚪 Sign Out</div>
       </div>

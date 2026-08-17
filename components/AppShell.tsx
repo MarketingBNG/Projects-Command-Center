@@ -17,10 +17,10 @@ import SettingsPanel from './SettingsPanel';
 import Sidebar from './Sidebar';
 import TabPanels from './TabPanels';
 import Topbar, { type SyncState } from './Topbar';
-import { FlagModal, LeaveModal, TaskModal, type NewTask } from './modals/Modals';
+import { LeaveModal, TaskModal, type NewTask } from './modals/Modals';
 import { useToast } from './Toast';
 import { useStore } from '@/lib/store';
-import { getTrackedTasks, isFullAccess } from '@/lib/roles';
+import { canWrite, getTrackedTasks, isFullAccess } from '@/lib/roles';
 import { getAlertTasks } from '@/lib/tasks';
 import { normStat } from '@/lib/format';
 import { loadSettings, readTaskCache, writeTaskCache } from '@/lib/client-cache';
@@ -43,7 +43,6 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [taskModal, setTaskModal] = useState(false);
   const [leaveModal, setLeaveModal] = useState(false);
-  const [flagId, setFlagId] = useState<string | null>(null);
 
   // Reads the index. Returns 'missing' when no sweep has ever completed, which is a
   // distinct state from "the team has no tasks" and must never render as an empty list.
@@ -165,7 +164,6 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   const selected = state.selectedTaskId
     ? joined.find((t) => t.zohoTaskId === state.selectedTaskId) || null
     : null;
-  const flagTask = flagId ? joined.find((t) => t.zohoTaskId === flagId) || null : null;
 
   const subtitle = state.tasks.length ? `${tracked.length} tasks in view` : 'Loading…';
 
@@ -257,11 +255,11 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     }
   };
 
-  const postComment = async (task: Task, content: string) => {
-    const params = new URLSearchParams();
-    params.set('content', content);
-    await zohoPost(`/portal/${PORTAL}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/comments/`, params);
-  };
+  // postComment() and the whole flag-for-review flow were removed here. The only
+  // button that reached them was gated on isMember() in DetailPanel — and a member
+  // cannot write to Zoho at all (WRITE_ROLES in lib/roles.ts), so every flag ended in
+  // a 403. It was unreachable for the people who CAN write and broken for the people
+  // who saw it. Members escalate in Zoho Projects, where their own rights apply.
 
   // Until now this threw unconditionally — the sidebar's "Add Task" button existed and
   // could only ever produce an error. The missing piece was a target project, and the
@@ -294,6 +292,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       <Sidebar
         user={user}
         alertCount={alertCount}
+        canCreate={canWrite(user.role)}
         onAddTask={() => setTaskModal(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onSignOut={() => signOut({ callbackUrl: '/' })}
@@ -348,13 +347,11 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         crmUrl={selected ? projectMeta[String(selected.zohoProjectId)]?.u : undefined}
         onClose={() => dispatch({ type: 'selectTask', id: null })}
         onSave={saveDetail}
-        onFlag={(id) => setFlagId(id)}
         onToggleUrgent={toggleUrgent}
       />
 
       <SettingsPanel user={user} open={settingsOpen} onClose={() => setSettingsOpen(false)} onRefresh={fetchAndRender} />
-      <TaskModal show={taskModal} user={user} projects={projectMeta} onClose={() => setTaskModal(false)} onSubmit={createTask} />
-      <FlagModal task={flagTask} show={!!flagId} user={user} onClose={() => setFlagId(null)} onSubmit={postComment} />
+      <TaskModal show={taskModal} projects={projectMeta} onClose={() => setTaskModal(false)} onSubmit={createTask} />
       <LeaveModal show={leaveModal} onClose={() => setLeaveModal(false)} />
     </div>
   );

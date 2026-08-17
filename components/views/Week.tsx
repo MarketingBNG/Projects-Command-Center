@@ -13,7 +13,7 @@ import { TaskRow } from '../TaskTable';
 import { useStore } from '@/lib/store';
 import { avatarProps, parseDate, progColor, todayDate } from '@/lib/format';
 import type { CurrentUser, Task } from '@/lib/types';
-import { canWriteTask } from '@/lib/permissions';
+import { canWrite } from '@/lib/roles';
 
 const COLS = [
   { key: 'open',       label: 'Open',        color: 'var(--accent)' },
@@ -83,6 +83,9 @@ function Kanban({
 }) {
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  // Members are read-only. Decided once here so the affordance and the handler cannot
+  // disagree: an undraggable card and a drop that refuses are the same fact.
+  const mayDrag = canWrite(user.role);
 
   const handleDrop = (status: string) => {
     setOver(null);
@@ -92,7 +95,12 @@ function Kanban({
     if (!task) return;
     // Checked here AND on the server (the proxy's role write-guard). A UI-only check
     // is advisory; a stale tab or a direct call would bypass it.
-    if (!canWriteTask(user, task)) { onToast('No permission to edit this task', 'error'); return; }
+    // Members are read-only (lib/roles.ts WRITE_ROLES). Checked here AND on the server;
+    // a UI-only check is advisory, but saying so beats a silent no-op on drop.
+    if (!canWrite(user.role)) {
+      onToast('Read-only — update this task in Zoho Projects', 'error');
+      return;
+    }
     if (task.status === status) return;
     onStatusChange(task, status);
   };
@@ -100,7 +108,9 @@ function Kanban({
   return (
     <>
       <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 8 }}>
-        Drag cards to update status — or use Day View, which reaches the same tasks without dragging.
+        {mayDrag
+          ? 'Drag cards to update status — or use Day View, which reaches the same tasks without dragging.'
+          : 'Read-only view of your week. Update a task in Zoho Projects; open one here for its details.'}
       </div>
       <div className="kanban-grid">
         {COLS.map((col) => {
@@ -122,9 +132,11 @@ function Kanban({
                     <div
                       key={t.zohoTaskId}
                       className="k-card"
-                      draggable
+                      draggable={mayDrag}
                       data-id={t.zohoTaskId}
-                      onDragStart={(e) => { setDragged(t.zohoTaskId); e.dataTransfer.effectAllowed = 'move'; }}
+                      onDragStart={mayDrag
+                        ? (e) => { setDragged(t.zohoTaskId); e.dataTransfer.effectAllowed = 'move'; }
+                        : undefined}
                       onClick={() => onOpen(t.zohoTaskId)}
                     >
                       <div className="k-name">{t.name}</div>
@@ -139,7 +151,9 @@ function Kanban({
                     </div>
                   );
                 }) : (
-                  <div className={`drop-zone${over === col.key ? ' dov' : ''}`} id={`dz-${col.key}`}>Drop here</div>
+                  <div className={`drop-zone${over === col.key ? ' dov' : ''}`} id={`dz-${col.key}`}>
+                    {mayDrag ? 'Drop here' : '—'}
+                  </div>
                 )}
               </div>
             </div>

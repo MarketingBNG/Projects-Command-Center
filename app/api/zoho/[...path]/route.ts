@@ -11,7 +11,8 @@
 // no longer a role-less session type to leak through.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession, canWrite } from '@/lib/auth';
+import { getSession } from '@/lib/auth';
+import { canWrite } from '@/lib/roles';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
 import { cacheKey, isRateLimited, retryAfterSeconds, staleKey, ZOHO_CACHE_TTL, ZOHO_PROJECTS_BASE, ZOHO_STALE_TTL } from '@/lib/cache';
 import { kvGet, kvPut } from '@/lib/redis';

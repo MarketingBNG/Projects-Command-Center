@@ -109,13 +109,43 @@ export function initials2(n: string | null | undefined): string {
 // ═══════════════════════════════════════════════════════════
 // SECTION 3B — PERMISSIONS
 // ═══════════════════════════════════════════════════════════
+/**
+ * Roles permitted to mutate Zoho. **Members are read-only.** Was the WRITE_ROLES list
+ * at _worker.js:796, then lib/auth.ts.
+ *
+ * It lives HERE, in the pure roster module, because both sides need the same answer and
+ * they must not each derive their own. They did before, and they disagreed: the server
+ * refused every member write while the client's canWriteTask() returned true for a
+ * member on their own task. A member therefore saw enabled inputs and a Sync button on
+ * their own task, typed into them, pressed save, and got a 403 — the client granting
+ * what the boundary forbids.
+ *
+ * The direction of that disagreement is worth naming. A client that is STRICTER than
+ * the server is a cosmetic bug; a client that is LOOSER is a broken promise to the
+ * user, because the affordance is the promise. lib/auth.ts is not importable from a
+ * client component (it pulls in next-auth), which is what pushed the client into
+ * re-deriving the rule in the first place. This module is pure, so there is now one
+ * definition and no second opinion.
+ *
+ * This is still not the security boundary. The boundary is the guard in
+ * app/api/zoho/[...path]/route.ts, which runs on the server and fails closed — a stale
+ * tab or a direct curl bypasses anything the UI decides. This is what the UI shows.
+ */
+export const WRITE_ROLES: Role[] = ['partner', 'controller', 'manager'];
+
+export function canWrite(role: Role | null | undefined): boolean {
+  return !!role && WRITE_ROLES.includes(role);
+}
+
 // The old PERMISSIONS matrix (a 4×9 table behind a can(role, action) lookup) is gone:
 // nothing ever called can(). Every gate in the app asks the question directly —
-// isFullAccess / isManager here, canWriteTask in lib/permissions.ts, and canWrite on
+// isFullAccess / isManager here, canWriteTask (now deleted) and canWrite on
 // the server. A permission table that no call site consults is not a policy, it is a
 // second opinion waiting to disagree with the code that actually decides.
 export const isManager = (r: Role | null) => r === 'manager';
-export const isMember = (r: Role | null) => r === 'member';
+// isMember() was here. Its last two call sites were the member-only "Request a Task"
+// and "Flag for Review" affordances, both of which could only 403. Ask canWrite()
+// what someone may do, not which role they are — the question is capability.
 /** True for both partner AND controller (Akshay and Nidhi). */
 export const isFullAccess = (r: Role | null) => r === 'partner' || r === 'controller';
 

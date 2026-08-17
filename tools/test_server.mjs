@@ -2,7 +2,7 @@
 //
 // This replaces the parts of test_worker.mjs that survived the migration. That suite
 // ran the whole Cloudflare worker against an in-memory KV; the same logic now lives in
-// lib/{zoho,timelog-scope,permissions,cache,tasks}.ts, so each piece is tested where
+// lib/{zoho,timelog-scope,roles,cache,tasks}.ts, so each piece is tested where
 // it actually is. Deleted along with public/_worker.js.
 //
 // The two things worth protecting hardest are here:
@@ -12,7 +12,7 @@
 //     identical before, which is why the original outage was undiagnosable.
 
 import { scopeTimelogPayload } from '../lib/timelog-scope.ts';
-import { canWriteTask } from '../lib/permissions.ts';
+import { canWrite, WRITE_ROLES } from '../lib/roles.ts';
 import { doRefresh, lastRefreshError } from '../lib/zoho.ts';
 import { cacheKey, staleKey, isRateLimited, retryAfterSeconds, MAX_RETRY_AFTER } from '../lib/cache.ts';
 
@@ -75,22 +75,32 @@ const scoped = (user) => JSON.parse(scopeTimelogPayload(FULL, user));
   t('unparseable payload passes through', scopeTimelogPayload('not json', { email: 'x', role: 'partner' }) === 'not json');
 }
 
-// ── B. Member write permission ───────────────────────────────────────────────
-console.log('\n=== B. A member may only edit their own tasks ===');
-const task = (owner) => ({ zohoTaskId: '1', name: 'x', ownerName: owner, status: 'open', progress: 0, dueDate: '', id: '1' });
-const member = { email: 'krishna@usaindiacfo.com', name: 'Krishna Hasnani', role: 'member', team: 'CFO 3 · Manish' };
-const manager = { email: 'shweta@usaindiacfo.com', name: 'Shweta Ramani', role: 'manager', team: 'Digital Marketing' };
-const partner = { email: 'akshay@usaindiacfo.com', name: 'Akshay Nahar', role: 'partner', team: '' };
+// ── B. Write permission is ROLE-based, and members have none ────────────────
+console.log('\n=== B. Members are read-only; the client agrees with the server ===');
+// This section previously asserted `member CAN edit their own task` — it was pinning a
+// BUG. lib/permissions.ts claimed a member could write their own task while the server
+// guard (WRITE_ROLES) refused every member write, so the UI enabled inputs and a Save
+// button that could only ever return 403. The test passed the whole time, because it
+// tested the client helper against itself rather than against the boundary.
+//
+// canWrite() is now the single definition, read by the proxy AND by the UI. There is no
+// second opinion left to drift.
+t('member CANNOT write',     canWrite('member') === false);
+t('manager CAN write',       canWrite('manager') === true);
+t('controller CAN write',    canWrite('controller') === true);
+t('partner CAN write',       canWrite('partner') === true);
 
-t('member CAN edit their own task',        canWriteTask(member, task('Krishna Hasnani')) === true);
-t('member CANNOT edit a colleague\'s task', canWriteTask(member, task('Dimple Rajola')) === false);
-// The old canEditTask did a substring match on the owner's FIRST NAME, so a member
-// called Manish could edit any task owned by any other Manish in the portal.
-t('member CANNOT edit a same-first-name stranger', canWriteTask(
-  { ...member, name: 'Manish Thakur' }, task('Manish Rajwani')) === false);
-t('member CANNOT edit an unattributed task', canWriteTask(member, task('Zaphod Beeblebrox')) === false);
-t('manager CAN edit',  canWriteTask(manager, task('Dakshita Tanwar')) === true);
-t('partner CAN edit',  canWriteTask(partner, task('Anyone At All')) === true);
+// Fail CLOSED. An absent or unrecognised role is not a role, and v27.5 made the server
+// refuse rather than assume — a request that cannot prove a role may not mutate Zoho.
+t('null role CANNOT write',      canWrite(null) === false);
+t('undefined role CANNOT write', canWrite(undefined) === false);
+t('unknown role CANNOT write',   canWrite('admin') === false);
+t('empty string CANNOT write',   canWrite('') === false);
+
+// The list itself, pinned. Adding 'member' here would silently grant every member write
+// access to every task in the portal, which is the one change this file must notice.
+eq('WRITE_ROLES is exactly the three', WRITE_ROLES.join(','), 'partner,controller,manager');
+t('member is not in WRITE_ROLES', WRITE_ROLES.includes('member') === false);
 
 // ── C. Cache keys and throttle detection ─────────────────────────────────────
 console.log('\n=== C. Cache keys are a pure function of path + query ===');

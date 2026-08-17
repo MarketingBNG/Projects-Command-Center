@@ -115,10 +115,7 @@ export async function getSession() {
   return (await getServerSession(authOptions)) as { user: CurrentUser } | null;
 }
 
-/** Roles permitted to mutate Zoho. Members are read-only.
- *  Was the WRITE_ROLES list at _worker.js:796. */
-export const WRITE_ROLES: Role[] = ['partner', 'controller', 'manager'];
-
-export function canWrite(role: Role | null | undefined): boolean {
-  return !!role && WRITE_ROLES.includes(role);
-}
+// WRITE_ROLES and canWrite() moved to lib/roles.ts. They were here, and this module is
+// not importable from a client component — it pulls in next-auth — so the client had to
+// re-derive the same rule and got it wrong in the permissive direction. One definition
+// now, in the pure module both sides can read. See the note there.
