@@ -10,6 +10,9 @@
 // modules now, and every clock-dependent one takes `now` as a parameter, so the
 // pinning happens by passing TODAY rather than by rewriting source.
 import { boardColumnFor, boardWorkingSet, boardMemberNote } from '../lib/tasks.ts';
+// Section F asserts the board's columns and the app's date FILTERS give the same task
+// the same verdict. Both now derive from the IST day primitives in format.ts.
+import { daysLateAt, isOverdueAt, isThisWeekAt, isTodayAt, isTomorrowAt } from '../lib/format.ts';
 
 const TODAY = Date.parse('2026-08-15T06:00:00Z');   // Sat 15 Aug 2026
 let pass = 0, fail = 0;
@@ -97,6 +100,54 @@ t('13th 20:00Z (=Aug14 IST) -> overdue',
 // clock were UTC-8 by shifting nothing — the function ignores local time entirely.
 t('date-only is a literal IST day (no drift)',
   boardColumnFor(task('2026-08-16'), TODAY), 'tomorrow');
+
+console.log('=== F. The FILTER and the COLUMN agree — same task, same verdict ===');
+// The defect this section exists for: boardColumnFor compared IST calendar days while
+// isOverdueAt/isToday compared the VIEWER's local midnight. On the same screen, for the
+// same task, the `overdue` filter could admit a task the board then drew under Today —
+// or hide one it drew under Overdue. Whoever was looking had no way to tell which of
+// the two numbers was the real one.
+//
+// These are boundary instants chosen so the two clocks genuinely disagree: 20:00Z is
+// the previous calendar day in every Western zone and the NEXT day in IST. Both rules
+// now come from one definition, so agreement is structural — but it is asserted here
+// because a future edit to either file could silently re-split them.
+{
+  const agrees = (due) => {
+    const col = boardColumnFor(task(due), TODAY);
+    const ov = isOverdueAt(due, 0, TODAY);
+    const td = isTodayAt(due, TODAY);
+    // Overdue and Today are mutually exclusive and each must match its column.
+    return ov === (col === 'overdue') && td === (col === 'today');
+  };
+  t('14th 20:00Z (=Aug15 IST): filter agrees with column', agrees('2026-08-14T20:00:00Z'), true);
+  t('13th 20:00Z (=Aug14 IST): filter agrees with column', agrees('2026-08-13T20:00:00Z'), true);
+  t('15th 20:00Z (=Aug16 IST): filter agrees with column', agrees('2026-08-15T20:00:00Z'), true);
+  t('date-only today:  filter agrees with column',         agrees('2026-08-15'), true);
+  t('date-only past:   filter agrees with column',         agrees('2026-06-01'), true);
+
+  // An undated task is UNKNOWN, not breached. 41% of this portal's open tasks carry no
+  // due date, so a predicate that called them overdue would invent thousands of them.
+  t('undated is not overdue',        isOverdueAt('', 0, TODAY), false);
+  t('undated is not overdue (null)', isOverdueAt(null, 0, TODAY), false);
+  t('undated is not today',          isTodayAt('', TODAY), false);
+  t('undated lands in unplanned',    boardColumnFor(task(''), TODAY), 'unplanned');
+  t('undated daysLate is 0, never negative', daysLateAt('', TODAY), 0);
+
+  // A completed task is never overdue however late its date.
+  t('100% progress is never overdue', isOverdueAt('2026-01-01', 100, TODAY), false);
+
+  // daysLate counts IST days and never goes negative on future work.
+  t('overdue by 75 IST days', daysLateAt('2026-06-01', TODAY), 75);
+  t('future work is 0 late',  daysLateAt('2026-09-01', TODAY), 0);
+
+  // This week is today..+7 inclusive; yesterday is not "this week".
+  t('today is this week',      isThisWeekAt('2026-08-15', TODAY), true);
+  t('+7 days is this week',    isThisWeekAt('2026-08-22', TODAY), true);
+  t('+8 days is NOT this week', isThisWeekAt('2026-08-23', TODAY), false);
+  t('yesterday is NOT this week', isThisWeekAt('2026-08-14', TODAY), false);
+  t('tomorrow is tomorrow',    isTomorrowAt('2026-08-16', TODAY), true);
+}
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -67,27 +67,85 @@ export function parseDate(str: string | null | undefined): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+// ── IST CALENDAR DAYS — THE definition ────────────────────────────────────────
+// The team works in IST. Every "is this overdue / due today" answer compares IST
+// calendar days, never the viewer's local clock: a US or UAE partner must see the
+// same overdue/today split an IST colleague sees. Previously these predicates used
+// local midnight while the swimlane board (lib/tasks.ts) used IST day numbers, so
+// the `overdue` FILTER and the `Overdue` COLUMN could disagree for the same task on
+// the same screen — the filter would admit a task the board then placed in Today.
+//
+// The IST logic lives HERE and lib/tasks.ts imports it. It must not be spelled twice:
+// two copies of one rule is how normStat and AppShell's private normaliseStatus ended
+// up disagreeing about what "In Review" means (see the note on normStat above).
+//
+// UTC-based throughout with a fixed +5:30 (India has no DST), so it is
+// timezone-independent by construction rather than by the runtime's configuration.
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+
+/** The IST calendar day an instant falls on, as a day number (days since epoch). */
+export function istDayNumFromMs(ms: number): number {
+  const d = new Date(ms + IST_OFFSET_MS);
+  return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+}
+
+/**
+ * The IST calendar day a Zoho due date falls on, or null when there is no usable date.
+ *
+ * A date-only "YYYY-MM-DD" is that LITERAL day with no timezone math — Zoho means the
+ * 3rd when it says the 3rd, and shifting it by an offset would move it a day. Only an
+ * actual timestamp is a UTC instant that has to be converted into IST first.
+ */
+export function dueDayNum(str: string | null | undefined): number | null {
+  if (!str) return null;
+  const s = String(str);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m && !s.includes('T')) return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000);
+  const t = Date.parse(s);
+  if (!isNaN(t)) return istDayNumFromMs(t);
+  const d = parseDate(s);  // last-resort formats (DD-Mon-YYYY, DD/MM/YYYY, MM-DD-YYYY)
+  return d ? istDayNumFromMs(d.getTime()) : null;
+}
+
+// These three return Dates and drive DISPLAY only — Week.tsx's column labels and
+// range headers, which are meant to read in the viewer's own locale. Deliberately
+// left on the local clock; the predicates below no longer depend on them.
 export function todayDate(): Date { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 export function tomorrowDate(): Date { const d = todayDate(); d.setDate(d.getDate() + 1); return d; }
 export function weekEndDate(): Date { const d = todayDate(); d.setDate(d.getDate() + 7); return d; }
 
-export function isToday(str: string): boolean { const d = parseDate(str); if (!d) return false; d.setHours(0, 0, 0, 0); return d.getTime() === todayDate().getTime(); }
-export function isTomorrow(str: string): boolean { const d = parseDate(str); if (!d) return false; d.setHours(0, 0, 0, 0); return d.getTime() === tomorrowDate().getTime(); }
-export function isThisWeek(str: string): boolean { const d = parseDate(str); if (!d) return false; d.setHours(0, 0, 0, 0); return d >= todayDate() && d <= weekEndDate(); }
+/** Days from today to the due date in IST, or null when undated. Negative = late. */
+function dueOffset(str: string | null | undefined, now: number): number | null {
+  const dd = dueDayNum(str);
+  return dd === null ? null : dd - istDayNumFromMs(now);
+}
+
+export function isToday(str: string): boolean { return isTodayAt(str, Date.now()); }
+export function isTomorrow(str: string): boolean { return isTomorrowAt(str, Date.now()); }
+export function isThisWeek(str: string): boolean { return isThisWeekAt(str, Date.now()); }
 export function isOverdue(str: string, prog?: number): boolean { return isOverdueAt(str, prog, Date.now()); }
 
-/** isOverdue with the clock injected, so callers that already have a pinned `now`
- *  (the board's working-set filter) stay deterministic. Identical behaviour when
- *  `now` is Date.now(), which is what the ambient isOverdue above passes. */
+// Each predicate takes the clock as a parameter so it can be pinned in tests, with a
+// thin ambient wrapper above for the components. The *At form is the real one.
+export function isTodayAt(str: string, now: number): boolean { return dueOffset(str, now) === 0; }
+export function isTomorrowAt(str: string, now: number): boolean { return dueOffset(str, now) === 1; }
+export function isThisWeekAt(str: string, now: number): boolean {
+  const o = dueOffset(str, now);
+  return o !== null && o >= 0 && o <= 7;
+}
+
+/** An undated task is never overdue — a null due date is unknown, not breached. */
 export function isOverdueAt(str: string, prog: number | undefined, now: number): boolean {
   if ((prog || 0) >= 100) return false;
-  const d = parseDate(str);
-  if (!d) return false;
-  d.setHours(0, 0, 0, 0);
-  const t = new Date(now); t.setHours(0, 0, 0, 0);
-  return d < t;
+  const o = dueOffset(str, now);
+  return o !== null && o < 0;
 }
-export function daysLate(str: string): number { const d = parseDate(str); if (!d) return 0; d.setHours(0, 0, 0, 0); return Math.max(0, Math.floor((todayDate().getTime() - d.getTime()) / 86400000)); }
+
+export function daysLate(str: string): number { return daysLateAt(str, Date.now()); }
+export function daysLateAt(str: string, now: number): number {
+  const o = dueOffset(str, now);
+  return o === null ? 0 : Math.max(0, -o);
+}
 
 /** en-IN, deliberately the viewer's local clock — see the note at index.html:3728. */
 export function fmtDate(str: string): string {

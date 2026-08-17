@@ -2,7 +2,7 @@
 // Ported from public/index.html sections 13-15B. All pure; the ones that depend on
 // "now" take it as a parameter so they can be pinned to fixed dates in tests.
 
-import { daysLate, fmtDate, isOverdueAt, isToday, parseDate } from './format.ts';
+import { daysLate, dueDayNum, fmtDate, isOverdueAt, isToday, istDayNumFromMs } from './format.ts';
 import type { Task } from './types.ts';
 
 // esc() and safeText() lived here and are gone. Both were string-assembly guards for
@@ -150,30 +150,17 @@ export const BOARD_COLS = [
   { k: 'unplanned', label: 'No Date',   cls: 'un' },
 ] as const;
 
-// The team works in IST. Column placement compares IST CALENDAR DAYS, never the
-// viewer's local clock — a US or UAE partner must see the same "overdue vs today" an
-// IST colleague sees. This is UTC-based throughout (fixed +5:30, India has no DST), so
-// it is timezone-independent by construction; the sibling timelog builder anchors to
-// IST for the same reason, and the board must not disagree with it.
-const BOARD_IST_MS = 5.5 * 3600 * 1000;
-
-export function istDayNumFromMs(ms: number): number {
-  const d = new Date(ms + BOARD_IST_MS);
-  return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
-}
-
-// The IST calendar day a due date falls on. A date-only "YYYY-MM-DD" is that literal
-// day (no timezone math); an ISO timestamp is a UTC instant shifted into IST first.
-export function boardDueDayNum(dueStr: string | null | undefined): number | null {
-  if (!dueStr) return null;
-  const s = String(dueStr);
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m && !s.includes('T')) return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000);
-  const t = Date.parse(s);
-  if (!isNaN(t)) return istDayNumFromMs(t);
-  const d = parseDate(s);  // last-resort formats (DD-Mon-YYYY etc.)
-  return d ? istDayNumFromMs(d.getTime()) : null;
-}
+// Column placement compares IST CALENDAR DAYS, never the viewer's local clock — a US
+// or UAE partner must see the same "overdue vs today" an IST colleague sees, and the
+// sibling timelog builder anchors to IST for the same reason.
+//
+// These two used to be defined here as BOARD_IST_MS / boardDueDayNum, a second spelling
+// of a rule format.ts also needed. That is exactly how the board's Overdue COLUMN and
+// the Overdue FILTER came to disagree: the filter was on local midnight. One definition
+// now, in format.ts, imported here. Re-exported under the old names so the board's
+// vocabulary reads the same at its call sites.
+export { istDayNumFromMs } from './format.ts';
+export const boardDueDayNum = dueDayNum;
 
 // Pure + deterministic (takes `todayMs` as a param) so it can be unit-tested without
 // the clock. Assumes the task is already open — closed work is filtered out before here.
