@@ -39,3 +39,39 @@ export const staleKey = (subPath: string, search: string) => 'zohostale:' + subP
 export function isRateLimited(body: string): boolean {
   return body.includes('THROTTLES') || body.includes('Cannot execute more than');
 }
+
+/**
+ * How long a throttled caller should wait, in seconds, or null when nothing says.
+ *
+ * Read from the response HEADERS, which is the one place a server states this as a
+ * fact rather than leaving it to be guessed. isRateLimited() above answers *whether*
+ * we are throttled by sniffing the body; this answers *for how long*, and the two are
+ * independent — Zoho has been observed to send one without the other, so neither may
+ * be treated as a precondition for the other.
+ *
+ * Accepts both forms the spec allows: delta-seconds ("120") and an HTTP date
+ * ("Wed, 17 Aug 2026 11:40:00 GMT"). A date in the past clamps to 0 rather than
+ * returning a negative wait.
+ *
+ * Deliberately CAPPED at 15 minutes. An absurd or malformed value must not be able to
+ * park this app for hours — the fallback behaviour (serve the stale cache) is good, so
+ * a wrong-but-large hint should never win over simply trying again later.
+ */
+export const MAX_RETRY_AFTER = 15 * 60;
+
+export function retryAfterSeconds(headers: Headers, now: number = Date.now()): number | null {
+  const raw = (headers.get('retry-after') || '').trim();
+  if (!raw) return null;
+
+  // delta-seconds
+  if (/^\d+$/.test(raw)) {
+    return Math.min(MAX_RETRY_AFTER, parseInt(raw, 10));
+  }
+
+  // HTTP-date
+  const at = Date.parse(raw);
+  if (Number.isNaN(at)) return null;
+  const secs = Math.ceil((at - now) / 1000);
+  if (secs <= 0) return 0;
+  return Math.min(MAX_RETRY_AFTER, secs);
+}

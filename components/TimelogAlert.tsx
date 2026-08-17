@@ -19,7 +19,7 @@
 // invisible here, so the copy stays at what is known and the reader is told to check
 // before acting. The decision lives in lib/timelog.ts; this file only draws it.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildTimelogAlert, TIMELOG_COPY, type TimelogStatus } from '@/lib/timelog';
 import type { CurrentUser } from '@/lib/types';
 
@@ -38,8 +38,17 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
   const [status, setStatus] = useState<TimelogStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Two things that look like one. `busy` drives the button (disabled + "Rechecking…"),
+  // and the ref is the re-entrancy guard. They were the same useState before, which
+  // forced `busy` into load's dependency array — so load was rebuilt on every flip of
+  // it, and the guard was reading a value from a closure that only happened to be fresh
+  // because of that rebuild. A ref is read at call time, so the guard is correct and
+  // load can be genuinely stable. Same split AppShell uses for the sweep (inFlight).
+  const inFlight = useRef(false);
+
   const load = useCallback(async (force?: boolean) => {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       const r = await fetch('/api/timelogs/week?days=7' + (force ? '&refresh=1' : ''), { headers: { Accept: 'application/json' } });
@@ -57,11 +66,15 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
       setStatus(null);
       console.warn('[timelog] status unavailable:', (e as Error).message);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
-  }, [busy]);
+  }, []);
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  // No suppression needed now that `load` is stable. The old version carried an
+  // eslint-disable comment INSIDE the effect body, so it applied to the wrong line and
+  // suppressed nothing — the warning it was meant to hide was live the whole time.
+  useEffect(() => { load(); }, [load]);
 
   const full = user.role === 'partner' || user.role === 'controller';
   const a = buildTimelogAlert(status, user.email, full);

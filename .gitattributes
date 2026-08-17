@@ -1,0 +1,31 @@
+# Line endings are decided HERE, not by each contributor's core.autocrlf.
+#
+# Without this file, whether a checkout gets LF or CRLF depends on a local git
+# setting, so the same commit can produce different working copies on two machines —
+# and the first person whose editor rewrites a file commits a whole-file diff that
+# hides the one line they actually changed. It also matters for deployment: Vercel
+# builds on Linux, and a shell script or config read with a trailing \r fails in ways
+# that look nothing like a line-ending problem.
+#
+# eol=lf, not eol=native: the repo is the source of truth and it deploys to Linux.
+# Editors on Windows have handled LF correctly for many years.
+* text=auto eol=lf
+
+# Binary — never touch these, and never try to diff them as text.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.woff  binary
+*.woff2 binary
+*.xlsx  binary
+*.docx  binary
+
+# Generated. Collapsed in diffs and excluded from language stats, because a lockfile
+# churn of 4,000 lines should not bury a two-line change to package.json in review.
+package-lock.json linguist-generated=true -diff
+
+# Windows-only script: cmd.exe genuinely requires CRLF for multi-line constructs.
+*.cmd text eol=crlf

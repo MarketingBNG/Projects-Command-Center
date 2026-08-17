@@ -14,7 +14,7 @@
 import { scopeTimelogPayload } from '../lib/timelog-scope.ts';
 import { canWriteTask } from '../lib/permissions.ts';
 import { doRefresh, lastRefreshError } from '../lib/zoho.ts';
-import { cacheKey, staleKey, isRateLimited } from '../lib/cache.ts';
+import { cacheKey, staleKey, isRateLimited, retryAfterSeconds, MAX_RETRY_AFTER } from '../lib/cache.ts';
 
 let pass = 0, fail = 0;
 const t = (d, cond) => { if (cond) { pass++; console.log(`  PASS  ${d}`); } else { fail++; console.log(`  FAIL  ${d}`); } };
@@ -110,6 +110,36 @@ t('THROTTLES detected',              isRateLimited('{"error":{"code":"THROTTLES"
 t('"Cannot execute more than" detected', isRateLimited('Cannot execute more than 100 requests') === true);
 t('a normal payload is not throttled', isRateLimited('{"tasks":[]}') === false);
 t('an empty body is not throttled',    isRateLimited('') === false);
+
+// ── D2. Retry-After: how long to wait is a FACT the server states ────────────
+console.log('\n=== D2. Retry-After is read from the headers, not guessed ===');
+const H = (v) => new Headers(v === null ? {} : { 'Retry-After': v });
+// A fixed clock: the HTTP-date branch is relative to "now", so pinning it is what
+// makes these deterministic rather than passing today and failing next week.
+const NOW = Date.parse('2026-08-17T11:30:00Z');
+
+eq('delta-seconds parsed',        retryAfterSeconds(H('120'), NOW), 120);
+eq('zero is a real answer',       retryAfterSeconds(H('0'), NOW), 0);
+eq('absent header -> null',       retryAfterSeconds(H(null), NOW), null);
+eq('whitespace only -> null',     retryAfterSeconds(H('   '), NOW), null);
+eq('garbage -> null',             retryAfterSeconds(H('soon'), NOW), null);
+// null and 0 must stay distinguishable: null means "Zoho said nothing", 0 means
+// "you may retry immediately". Collapsing them would invent a fact.
+t('null is not 0',                retryAfterSeconds(H(null), NOW) !== 0);
+
+eq('HTTP-date in the future',     retryAfterSeconds(H('Mon, 17 Aug 2026 11:32:00 GMT'), NOW), 120);
+eq('HTTP-date in the past -> 0',  retryAfterSeconds(H('Mon, 17 Aug 2026 11:00:00 GMT'), NOW), 0);
+
+// An absurd value must not park the dashboard for hours. The stale-cache fallback is
+// good, so a wrong-but-large hint should never beat simply trying again later.
+eq('a 24h hint is capped',        retryAfterSeconds(H('86400'), NOW), MAX_RETRY_AFTER);
+eq('a far-future date is capped', retryAfterSeconds(H('Tue, 18 Aug 2026 11:30:00 GMT'), NOW), MAX_RETRY_AFTER);
+t('the cap is 15 minutes',        MAX_RETRY_AFTER === 900);
+
+// Independent signals: Zoho has been seen to send one without the other, so neither
+// may be treated as a precondition for the other.
+t('throttled body with no header', isRateLimited('THROTTLES') === true && retryAfterSeconds(H(null)) === null);
+t('header with a clean body',      isRateLimited('{"tasks":[]}') === false && retryAfterSeconds(H('30'), NOW) === 30);
 
 // ── E. Refresh failures are RECORDED, never swallowed ────────────────────────
 console.log('\n=== E. A refresh failure names its reason ===');

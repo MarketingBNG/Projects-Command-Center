@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, canWrite } from '@/lib/auth';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
-import { cacheKey, isRateLimited, staleKey, ZOHO_CACHE_TTL, ZOHO_PROJECTS_BASE, ZOHO_STALE_TTL } from '@/lib/cache';
+import { cacheKey, isRateLimited, retryAfterSeconds, staleKey, ZOHO_CACHE_TTL, ZOHO_PROJECTS_BASE, ZOHO_STALE_TTL } from '@/lib/cache';
 import { kvGet, kvPut } from '@/lib/redis';
 import { getAccessToken, purgeAccessToken, refreshAndPersist } from '@/lib/zoho';
 
@@ -159,15 +159,36 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
       } else if (isRateLimited(body)) {
         // Rate-limited by Zoho — serve the stale backup instead of an error. This is
         // what prevents the "0 tasks" problem when Zoho throttles us.
+        //
+        // Retry-After, when Zoho sends it, is the only authoritative statement of how
+        // long to wait; everything else is a guess. It is passed through on BOTH paths
+        // below rather than only on the error, because the caller needs it most when
+        // the response looked fine: a 200 carrying stale data gives no other hint that
+        // a retry is pointless for the next two minutes.
+        const wait = retryAfterSeconds(zohoRes.headers);
+        const waitHeader: Record<string, string> = wait === null ? {} : { 'Retry-After': String(wait) };
+
         const stale = await kvGet(backupKey);
         if (stale) {
-          console.log('[Zoho] rate-limited — serving stale cache for:', subPath);
+          console.log('[Zoho] rate-limited — serving stale cache for:', subPath,
+            wait === null ? '(no Retry-After)' : `(retry after ${wait}s)`);
           return new NextResponse(stale, {
             status: 200,
-            headers: { 'Content-Type': 'application/json', 'X-Cache': 'STALE' },
+            headers: { 'Content-Type': 'application/json', 'X-Cache': 'STALE', ...waitHeader },
           });
         }
+
+        // Nothing to fall back on. Say so as 429 with the wait attached, rather than
+        // relaying Zoho's 200-with-a-throttle-body — a success status on a throttle is
+        // exactly how "0 tasks" became indistinguishable from "no work assigned".
         console.log('[Zoho] rate-limited AND no stale cache for:', subPath);
+        return json({
+          error: 'RATE_LIMITED',
+          message: wait === null
+            ? 'Zoho is rate-limiting this dashboard and there is no cached copy to fall back on. Try again in a couple of minutes.'
+            : `Zoho is rate-limiting this dashboard and there is no cached copy to fall back on. Try again in about ${wait >= 60 ? `${Math.ceil(wait / 60)} minute(s)` : `${wait} seconds`}.`,
+          retryAfter: wait,
+        }, 429, { ...waitHeader, ...(auditFailed ? { 'X-Audit-Failed': '1' } : {}) });
       }
     }
 
