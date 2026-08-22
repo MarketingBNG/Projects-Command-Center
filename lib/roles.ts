@@ -72,27 +72,37 @@ export const ROLES_CONFIG: {
     // member of the Zoho Projects portal (checked against all 94 users on
     // 2026-08-15), so no Zoho task can be assigned to him and his card will read
     // "No tasks" until someone adds him as a portal user. Login works regardless.
-    // Karan holds the 'partner' role — full access, front end and server. Raised on
-    // 21 Aug to exercise the full-access UI, and made PERMANENT on 22 Aug at his request
-    // (he builds this dashboard and needs every surface reachable). The earlier note
-    // saying "put this back to 'member' once the walkthrough is done" is therefore gone,
-    // because a stale instruction to revoke access is worse than none.
+    // Karan holds the 'partner' ROLE and the 'Developer' LABEL. The two are separate on
+    // purpose, and the distinction is the whole point of this entry:
     //
-    // What this grants, so it is written down rather than inferred: isFullAccess() and
-    // canWrite() both return true, so this address sees every team member's tasks, the
-    // audit log, the leave list and the whole roster's hours, and may write to Zoho. The
-    // server enforces it from the session role in app/api/zoho/[...path]/route.ts, so it
-    // is real access and not a UI affordance.
+    //   role: 'partner'         → the access. isFullAccess() and canWrite() both return
+    //                             true, so this address sees every team member's tasks,
+    //                             the audit log, the leave list and the whole roster's
+    //                             hours, and may write to Zoho. Enforced server-side from
+    //                             the session role in app/api/zoho/[...path]/route.ts, so
+    //                             it is real access and not a UI affordance.
+    //   displayRole: 'Developer' → what the UI calls him. Nothing reads this to decide
+    //                             permission; changing it can never widen or narrow what
+    //                             he can do.
     //
-    // Still an existing 'partner' ROLE on an entry that stays in the members array, not a
-    // new role: the zohoAlias / team / canLogTime facts stay attached to him, and there is
-    // no fifth role for the five hand-written ['partner','controller'] checks to fall
-    // through (see the note on isFullAccess).
+    // Raised to partner on 21 Aug to exercise the full-access UI and made PERMANENT on
+    // 22 Aug at his request — he builds this dashboard and needs every surface reachable.
+    // The old note saying "put this back to 'member' once the walkthrough is done" is
+    // gone: a standing instruction to revoke access that nobody intends to follow is
+    // worse than no note, because the next reader cannot tell which it is.
     //
-    // Trade-off accepted knowingly: partner-worded strings — 'Partner Alerts',
-    // 'Escalated to Partner', '[Partner Alert]' — render for him, so anything flagged
-    // from this account reads to the team as though it came from Akshay.
-    { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'partner', displayRole: 'Partner', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
+    // Why the label and not a fifth 'developer' role, which would have been more honest
+    // still: five call sites spell out ['partner','controller'] by hand instead of asking
+    // isFullAccess(), so a new role would have reached the board and passed the write
+    // guard while getting no audit log, no leave list and only its own timelogs — access
+    // that looks whole and is not. A label costs none of that. See isFullAccess below,
+    // which now names those five.
+    //
+    // What the label does NOT fix, so nobody assumes it did: getDisplayLabel() is keyed
+    // on ROLE, so partner-worded strings — 'Partner Alerts', 'Escalated to Partner',
+    // '[Partner Alert]' — still render for him. Anything flagged from this account reads
+    // to the team as though Akshay flagged it. Only a real role separates those.
+    { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'partner', displayRole: 'Developer', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
     { name: 'Lakshya Dadhich', initials: 'LD', email: 'lakshya@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Lakshya Dadhich' },
   ],
 };

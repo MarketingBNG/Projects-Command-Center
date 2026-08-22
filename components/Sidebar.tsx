@@ -4,7 +4,7 @@
 // names, same badge colour rules — the class names are the visual contract.
 
 import { useStore } from '@/lib/store';
-import { isFullAccess, isManager, getDisplayLabel, getOwnTasks, getTabsForRole, getTrackedTasks } from '@/lib/roles';
+import { findUserByEmail, isFullAccess, isManager, getDisplayLabel, getOwnTasks, getTabsForRole, getTrackedTasks } from '@/lib/roles';
 import { activeNowTasks, stalledTasks } from '@/lib/tasks';
 import { isOverdue, isThisWeek, isToday, isTomorrow } from '@/lib/format';
 import type { CurrentUser, Task } from '@/lib/types';
@@ -60,8 +60,21 @@ export default function Sidebar({
 
   const full = isFullAccess(user.role);
   const manager = isManager(user.role);
+  // The roster's own displayRole wins when it has one.
+  //
+  // getDisplayLabel() is keyed on ROLE, so every full-access account with role 'partner'
+  // read "Partner" here regardless of who it belonged to. That is wrong for Karan, whose
+  // entry says 'Developer': he holds the partner role for the ACCESS, and the label is
+  // the part that should not follow it around. Akshay's entry says 'Partner' and Nidhi's
+  // 'Strategic Associate & Controller', which is what getDisplayLabel returned for them
+  // anyway, so nothing else on screen changes.
+  //
+  // Read from the roster rather than added to CurrentUser on purpose: this is a label, and
+  // putting it in the session would make it look like something the server vouches for.
+  // Permission is decided by user.role above; this line cannot affect it.
+  const entry = findUserByEmail(user.email);
   const roleLabel = full
-    ? getDisplayLabel(user.role, user.name, 'roleTitle')
+    ? (entry?.displayRole || getDisplayLabel(user.role, user.name, 'roleTitle'))
     : manager ? `${user.team} — Manager` : user.team;
 
   return (

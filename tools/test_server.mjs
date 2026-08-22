@@ -131,6 +131,14 @@ t('null has NOT full access',    isFullAccess(null) === false);
   t('...with the partner role',               entry?.role === 'partner');
   t('...so canWrite() lets it write to Zoho', canWrite(entry?.role) === true);
   t('...and isFullAccess() is true for it',   isFullAccess(entry?.role ?? null) === true);
+  // The LABEL is 'Developer' while the ROLE stays 'partner'. Both halves are asserted
+  // together on purpose: this is the pair that must not drift. Someone "tidying" the
+  // label back to match the role would silently undo the naming, and someone changing
+  // the role to match the label would silently change what he can do.
+  t('...but the label reads Developer, not Partner', entry?.displayRole === 'Developer');
+  // Akshay is the control: same role, and his label is untouched.
+  const ak = ALL_ROSTER.find((r) => r.email === 'akshay@usaindiacfo.com');
+  t('Akshay still reads Partner', ak?.displayRole === 'Partner' && ak?.role === 'partner');
 }
 
 // ── C. Cache keys and throttle detection ─────────────────────────────────────
