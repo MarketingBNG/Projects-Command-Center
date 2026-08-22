@@ -83,7 +83,11 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
       <div className="mb-[18px] flex items-center gap-3 rounded-[var(--radius2)]
         border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg2),var(--bg3))]
         px-[18px] py-[14px]">
-        <div className="text-[28px]">{greetIcon}</div>
+        {/* data-volatile: the icon changes four times a day (see greetIcon above), so
+            tools/visual/shoot.mjs masks it. Without that, every screenshot run either
+            side of 12:00 / 17:00 / 20:00 reports this view as "moved" and the real
+            regressions are the ones you stop looking at. */}
+        <div className="text-[28px]" data-volatile>{greetIcon}</div>
         <div>
           <div className="text-[17px] font-bold text-[var(--text)]">{greetTxt}, {user.name.split(' ')[0]}!</div>
           <div className="mt-0.5 text-[12px] text-[var(--text2)]">{todayTasks.length} tasks today · {done} done · {ov} overdue</div>

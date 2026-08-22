@@ -61,15 +61,27 @@ from anyone below manager.
 | `/api/zoho/[...path]` | Zoho proxy — token, cache, role write-guard, audit log |
 | `/api/roster-tasks` | the portal sweep (`?sweep=1`, `?open=1`, `?restart=1`) |
 | `/api/projects/meta` | client / service / partner per project (12h cache) |
+| `/api/priority-order` | the shared drag-to-reorder order |
+| `/api/task-request` | member task requests awaiting a partner |
 | `/api/timelogs/week` | the 7-day logging sweep, scoped per viewer |
 | `/api/timelogs/leave` | the leave list (partner/controller only) |
 | `/api/notify/urgent` | optional Zoho Cliq ping, best-effort |
 | `/api/audit` | read back the write log (partner/controller only) |
 | `/api/health` | uptime probe — **503 when data is stale**, by design |
 
-There is **no scheduler**. When the index is missing, the signed-in client builds it
-(`lib/sweep.ts`), showing progress; a Redis lock keeps concurrent sign-ins to one
-build. Runs on a Vercel Hobby plan with no cron.
+There is **no Vercel cron**. Three things keep the index warm instead, in order of
+who notices first:
+
+1. **The signed-in client**, when the index is missing — it drives the sweep
+   (`lib/sweep.ts`) and shows progress, because a 15-minute silent wait reads as broken.
+2. **A partner opening a board older than 90 minutes** — the same sweep, in the
+   background, with the existing data left on screen (`BOARD_REFRESH_TRIGGER_MS`).
+3. **GitHub Actions**, twice daily (`.github/workflows/warm-index.yml`), so the index
+   is warm before anyone signs in.
+
+A Redis lock (`roster_sweep:lock`) keeps all three to one build. Actions rather than
+Vercel cron because a full sweep is ~7 chunks over ~15 minutes and one request advances
+one chunk — a once-a-day cron cannot drive that sequence; an Actions job can.
 
 ## Health
 

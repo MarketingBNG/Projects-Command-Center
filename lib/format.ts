@@ -107,12 +107,12 @@ export function dueDayNum(str: string | null | undefined): number | null {
   return d ? istDayNumFromMs(d.getTime()) : null;
 }
 
-// These three return Dates and drive DISPLAY only — Week.tsx's column labels and
-// range headers, which are meant to read in the viewer's own locale. Deliberately
-// left on the local clock; the predicates below no longer depend on them.
+// Returns a Date and drives DISPLAY only — Week.tsx derives its column labels and range
+// headers from it, and those are meant to read in the viewer's own locale. Deliberately
+// left on the local clock; the predicates below no longer depend on it.
+// (tomorrowDate/weekEndDate were removed Aug 2026 — Week.tsx does its own day arithmetic
+// from this one, so they had no caller. Add days here, not new exports.)
 export function todayDate(): Date { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
-export function tomorrowDate(): Date { const d = todayDate(); d.setDate(d.getDate() + 1); return d; }
-export function weekEndDate(): Date { const d = todayDate(); d.setDate(d.getDate() + 7); return d; }
 
 /** Days from today to the due date in IST, or null when undated. Negative = late. */
 function dueOffset(str: string | null | undefined, now: number): number | null {

@@ -302,10 +302,33 @@ async function installFixture(ctx, record) {
   await ctx.route('**/api/**', async (route) => {
     const req = route.request();
     if (req.method() !== 'GET') return route.abort();   // never let a write through
-    const key = new URL(req.url()).pathname + new URL(req.url()).search;
-    const hit = fixture[key] ?? fixture[new URL(req.url()).pathname];
-    if (!hit) return route.continue();
-    await route.fulfill({ status: hit.status, contentType: hit.contentType, body: hit.body });
+    const url = new URL(req.url());
+    const key = url.pathname + url.search;
+    const hit = fixture[key] ?? fixture[url.pathname];
+    if (hit) {
+      return route.fulfill({ status: hit.status, contentType: hit.contentType, body: hit.body });
+    }
+
+    // A sweep must never be allowed through. It is a GET, so the write-guard above does
+    // not stop it, and it is not in the fixture because a recording run has a warm index
+    // and never asks for one — so it used to fall through to route.continue() and hit
+    // LIVE Zoho, spending the portal's real rate budget from a screenshot run. It also
+    // hung the run outright once AppShell learned to self-heal a stale board: the sweep
+    // loops with 20s pauses, so `waitUntil: 'networkidle'` never arrives and every
+    // goto() times out. Answer it as an already-built index and the client stops asking.
+    if (url.pathname.startsWith('/api/roster-tasks') && url.searchParams.has('sweep')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ready: true, complete: true, counts: {} }),
+      });
+    }
+
+    // Anything else missing is worth SAYING rather than silently proxying. A fixture
+    // that has gone stale against the UI is the documented failure mode here, and a
+    // quiet route.continue() is exactly how it stays invisible.
+    console.log(`  (fixture miss: ${key} — passed through to the dev server)`);
+    return route.continue();
   });
   console.log(`(replaying ${Object.keys(fixture).length} API responses from fixture.json)`);
 }

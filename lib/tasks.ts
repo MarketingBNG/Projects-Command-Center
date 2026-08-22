@@ -17,7 +17,7 @@ export function daysSinceTouch(t: Task, now: number = Date.now()): number | null
   return Math.floor((now - Number(t.lastUpdated)) / 86400000);
 }
 
-export function isTouchedWithin(t: Task, days: number, now: number = Date.now()): boolean {
+function isTouchedWithin(t: Task, days: number, now: number = Date.now()): boolean {
   const d = daysSinceTouch(t, now);
   return d !== null && d <= days;
 }

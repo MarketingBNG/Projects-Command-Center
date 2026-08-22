@@ -3,7 +3,7 @@
 // Time is injected, so the 4.5-hour threshold is asserted in milliseconds, not hours.
 import {
   freshnessInfo, freshnessDisplay,
-  BOARD_FRESH_MS, BOARD_STALE_MS, REBUILD_GRACE_MS,
+  BOARD_FRESH_MS, BOARD_STALE_MS, REBUILD_GRACE_MS, BOARD_REFRESH_TRIGGER_MS,
 } from '../lib/freshness.ts';
 
 let pass = 0, fail = 0;
@@ -30,6 +30,24 @@ ok('just over BOARD_STALE_MS -> stale',
    freshnessInfo(NOW - (BOARD_STALE_MS + 1), NOW).level === 'stale');
 ok('no build time -> unknown',         freshnessInfo(null, NOW).level === 'unknown');
 ok('thresholds are ordered above the sweep cadence', BOARD_FRESH_MS < BOARD_STALE_MS);
+
+console.log('\n=== Self-heal trigger (AppShell kicks a background sweep) ===');
+// The trigger must sit BELOW the alarm, not with it. That ordering is the whole point of
+// the v27.55 split: fix the staleness quietly while the board still reads green, and let
+// the banner speak only once a scheduled sweep has clearly been missed. If someone raises
+// the trigger above BOARD_FRESH_MS, the board starts warning before it self-heals — the
+// cry-wolf bug, back again from the other direction.
+ok('self-heal fires before the pill even turns amber',
+   BOARD_REFRESH_TRIGGER_MS < BOARD_FRESH_MS);
+ok('a board past the trigger still reads fresh, so the refresh is silent',
+   freshnessInfo(NOW - (BOARD_REFRESH_TRIGGER_MS + 1), NOW).level === 'fresh');
+ok('and it raises no banner to interrupt anyone',
+   freshnessDisplay(NOW - (BOARD_REFRESH_TRIGGER_MS + 1), null, true, NOW).banner === null);
+// The banner promises a partner-triggered refresh; the trigger is what keeps that true.
+// Both halves are asserted here so removing either one fails a test rather than quietly
+// turning the sentence into a lie. See docs/BLOCKAGE_REGISTER.md B12.
+ok('a stale board is past the trigger, so the promised refresh is reachable',
+   BOARD_STALE_MS > BOARD_REFRESH_TRIGGER_MS);
 
 console.log('\n=== Phrasing ===');
 ok('under a minute reads "just now"',  freshnessInfo(agoMin(0), NOW).txt === 'updated just now');

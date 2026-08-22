@@ -39,7 +39,7 @@ interface Event {
   unverified?: boolean;
 }
 
-export function tlTime(ms: number | null): string {
+function tlTime(ms: number | null): string {
   if (!ms) return '';
   const d = new Date(ms);
   if (isNaN(d.getTime())) return '';
@@ -48,7 +48,7 @@ export function tlTime(ms: number | null): string {
 }
 
 /** A raw audit row → something a person can read. */
-export function auditLabel(e: AuditRow): string {
+function auditLabel(e: AuditRow): string {
   const f = String(e.fields || '');
   const m = e.method || '';
   if (String(e.path || '').includes('/comments/')) return 'Added a comment';

@@ -215,6 +215,16 @@ months ago, yet the active-project cache was found 1,895 hours (79 days) cold �
 cron had ever fired, it would have been warm. Building the alarm on cron would have
 produced another silent failure.
 
+**Follow-up, 22 Aug — the banner now does what it says.** Detecting staleness and
+*fixing* it were separate jobs, and only the first had been built. The stale banner told
+partners *"it refreshes when a partner opens the board"*, but `BOARD_REFRESH_TRIGGER_MS`
+in `lib/freshness.ts` had no caller, so the only thing that rebuilt the index was the
+twice-daily Action. `AppShell` now kicks a background sweep when a full-access viewer's
+board is older than 90 minutes, keyed on the snapshot's build time so a failed attempt
+does not retry against the same one on every 30s poll. Worth naming as the same class of
+bug this entry is about: not a broken alarm, but a *promise on screen with nothing behind
+it*.
+
 🔴 **Your remaining step:** point any uptime monitor (UptimeRobot, Better Stack,
 Cloudflare Notifications) at `/api/health` and alert on non-200. Two minutes.
 Without that, this is an honest signal nobody reads — which is how we got here.

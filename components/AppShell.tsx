@@ -22,7 +22,7 @@ import { LeaveModal, TaskModal, type NewTask } from './modals/Modals';
 import Shortcuts from './Shortcuts';
 import RescheduleModal from './modals/Reschedule';
 import { RequestsModal, RequestTaskModal, type TaskRequestRow } from './modals/Requests';
-import { loadPriorityOrder } from '@/lib/priority-client';
+import { isPushPending, loadPriorityOrder } from '@/lib/priority-client';
 import { applyPending, type PendingMap } from '@/lib/reschedule';
 import { useToast } from './Toast';
 import { useStore } from '@/lib/store';
@@ -31,6 +31,7 @@ import { getAlertTasks } from '@/lib/tasks';
 import { fmtDate, normStat } from '@/lib/format';
 import { loadSettings, readTaskCache, writeTaskCache } from '@/lib/client-cache';
 import { runSweep, type SweepProgress } from '@/lib/sweep';
+import { BOARD_REFRESH_TRIGGER_MS } from '@/lib/freshness';
 import { toIsoDate, toZohoDate } from '@/lib/zoho-date';
 import type { CurrentUser, ProjectMetaRow, Task } from '@/lib/types';
 
@@ -174,8 +175,14 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     // the 30s poll re-render the board under an open dialog — the exact thing the note
     // above forbids. data-state is matched explicitly because Radix keeps the node
     // mounted briefly while the exit animation runs.
+    // isPushPending() is the third guard and the least visible one: while a drag-reorder
+    // is still being saved, the local order is authoritative and the server's copy is
+    // older. A poll landing in that window would re-render the list from the stale copy,
+    // so the row you just dragged jumps back and then forward again when the push lands.
+    // lib/priority-client.ts documents the same window from the other side.
     const busy = () => document.querySelector('[data-slot="dialog-overlay"][data-state="open"]') !== null
-      || document.getElementById('detail-panel')?.classList.contains('open') === true;
+      || document.getElementById('detail-panel')?.classList.contains('open') === true
+      || isPushPending();
 
     fetchAndRender();
     const id = setInterval(() => {
@@ -226,6 +233,43 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     if (state.snapshotBuilt) setUnknownSince(null);
     else setUnknownSince((prev) => prev ?? Date.now());
   }, [state.snapshotBuilt]);
+
+  // Self-healing refresh (BOARD_REFRESH_TRIGGER_MS). The stale banner has always told
+  // people "it refreshes when a partner opens the board", and until now nothing made
+  // that true — the threshold sat in lib/freshness.ts with no caller, so the only thing
+  // that actually rebuilt the index was the twice-daily GitHub Action. A promise the UI
+  // makes and the code does not keep is the same failure the freshness module exists to
+  // prevent, one level up.
+  //
+  // Only full-access roles kick it: the sweep spends the portal's shared Zoho budget,
+  // so it is a partner action, and the banner says as much to everyone else.
+  //
+  // No progress UI on purpose. IndexBuilding is for a MISSING index, where there is
+  // nothing to show; here the board already holds a usable copy and the honest thing is
+  // to leave it on screen. The pill keeps reporting the real age throughout.
+  const selfHealFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isFullAccess(user.role)) return;
+    const built = state.snapshotBuilt;
+    // null means "no build time yet" — a rebuild in flight. That is the rebuild-grace
+    // effect's business, not ours; sweeping on top of it would be the second sweep.
+    if (!built) return;
+    if (Date.now() - built < BOARD_REFRESH_TRIGGER_MS) return;
+    // Once per snapshot. Keyed on the build time rather than a boolean so a NEW stale
+    // snapshot gets its own attempt, while a failed sweep does not retry against the
+    // same one every 30s poll and hammer Zoho. The scheduled sync is the backstop, and
+    // the banner escalates on its own if that fails too.
+    if (selfHealFor.current === built) return;
+    selfHealFor.current = built;
+
+    const ac = new AbortController();
+    (async () => {
+      // runSweep is safe to call while another client holds the lock — it waits.
+      const r = await runSweep(() => {}, ac.signal);
+      if (!ac.signal.aborted && r.ok) await loadTasks();
+    })();
+    return () => ac.abort();
+  }, [state.snapshotBuilt, user.role, loadTasks]);
 
   // Project map: client / service / partner / CRM link for every project. Cheap and
   // cached server-side for 12h, so one fetch per session is enough.

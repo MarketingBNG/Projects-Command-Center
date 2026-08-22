@@ -39,7 +39,7 @@ export interface TimelogAlert {
   allClear: { range: string; notAssessed: { name: string; reason: string }[] } | null;
 }
 
-export function timelogAsOf(d: { builtAt?: string }): string {
+function timelogAsOf(d: { builtAt?: string }): string {
   if (!d.builtAt) return '';
   const t = new Date(d.builtAt);
   if (isNaN(t.getTime())) return '';

@@ -118,22 +118,42 @@ framework-free and unit-tested — that shared location is what stopped the old 
 | Trigger | Push to `main` |
 | Build command | `next build` |
 | Framework preset | Next.js |
-| Scheduler | **None.** No cron, no `vercel.json` — runs on Hobby |
+| Scheduler | GitHub Actions, twice daily (`warm-index.yml`). **No Vercel cron**, no `vercel.json` — runs on Hobby |
 | Rollback | Deployments → pick an earlier deployment → Promote to Production |
 
-**There is no scheduled job, and that is deliberate.** The migration first carried the
+**There is no Vercel cron, and that is deliberate.** The migration first carried the
 worker's 14-minute cron across, and it was wrong twice: it warmed `zohocache:*`, which
 the new UI never reads, and it depended on `active_project_ids`, which nothing writes
 any more — so it would have 404'd on every run while appearing scheduled and healthy.
 That is the "looked done and wasn't" pattern this project keeps paying for.
 
 Hobby's one-cron-a-day cap ruled out the obvious repair anyway: a full sweep is ~7
-chunks spread over ~15 minutes to respect Zoho's rate window, which no single function
-invocation can hold. So the **client** drives the sweep (`lib/sweep.ts`), guarded by a
-`roster_sweep:lock` key so concurrent sign-ins produce one build. The index TTL is 48h,
+chunks spread over ~15 minutes to respect Zoho's rate window, and `maxDuration = 60` on
+the route means one request advances one chunk and returns. Driving the sweep therefore
+means **calling it repeatedly**, which a once-a-day cron cannot do.
+
+Three callers do, and they are layered so that no single one is load-bearing:
+
+| Caller | Fires when | User sees |
+|---|---|---|
+| The signed-in client (`lib/sweep.ts`) | the index is missing | `IndexBuilding` progress — a silent 15-minute wait reads as broken |
+| A full-access viewer (`AppShell`) | their board is older than `BOARD_REFRESH_TRIGGER_MS` (90 min) | nothing; the existing board stays up and the pill keeps reporting its real age |
+| GitHub Actions (`warm-index.yml`) | 07:00 and 19:00 IST | nothing; the index is warm before anyone signs in |
+
+Actions, not Vercel, for the scheduled one: a job there has no per-step cap, so it can
+loop the route until `ready:true`. It fails the run if the sweep does not finish, because
+a silently-stalled index looks identical to a healthy one. All three take the same
+`roster_sweep:lock`, so concurrent callers produce one build, and the index TTL is 48h —
 long enough that it never expires mid-working-day.
 
-Side benefit worth keeping in mind before anyone re-adds a scheduler: the client is the
+The second row is the one to understand before touching `lib/freshness.ts`. The stale
+banner tells people *"it refreshes when a partner opens the board"*, and for a while
+nothing made that true: the threshold existed with no caller. A promise the UI makes and
+the code does not keep is the founding failure one level up — the screen looking healthy
+while nothing is happening behind it. Only full-access roles trigger it, because the
+sweep spends the portal's shared Zoho budget.
+
+Side benefit worth keeping in mind before anyone re-adds a Vercel cron: the client is the
 only party that knows whether a human actually wants the data, so the Zoho budget is
 spent on demand rather than on a 03:00 rebuild for nobody.
 

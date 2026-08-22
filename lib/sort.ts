@@ -34,7 +34,7 @@ export function statRank(s: string | undefined): number {
 }
 
 /** Undated sorts last. */
-export function dueMs(t: Task): number {
+function dueMs(t: Task): number {
   const d = parseDate(t.dueDate);
   return d ? d.getTime() : Infinity;
 }
