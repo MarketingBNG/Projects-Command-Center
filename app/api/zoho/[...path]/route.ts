@@ -12,7 +12,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { canWrite } from '@/lib/roles';
+import { canWrite, isFullAccess } from '@/lib/roles';
+import { taskIsInScope } from '@/lib/task-scope';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
 import { cacheKey, isRateLimited, retryAfterSeconds, staleKey, ZOHO_CACHE_TTL, ZOHO_PROJECTS_BASE, ZOHO_STALE_TTL } from '@/lib/cache';
 import { kvGet, kvPut } from '@/lib/redis';
@@ -33,6 +34,35 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
     return json({ error: 'SESSION_EXPIRED' }, 401);
   }
 
+  // ── Read scope for non-seniors (v27.62 QA M2b, tightened in v27.72) ─────────
+  // The write guard below asks "may this role write at all". This asks the narrower
+  // question the board already answers: does this task belong to someone the viewer may
+  // see. Without it, any signed-in member could read any task in the portal by id, or
+  // enumerate a whole project, through a hand-made /api/zoho GET.
+  //
+  // partner/controller read everything. For everyone else:
+  //   * a SINGLE task read is allowed only for a task their team owns — this keeps the
+  //     detail-panel comments working for their own work.
+  //   * a project task LIST is denied outright. Even a project they legitimately work in
+  //     leaks cross-team co-owned tasks, because the raw Zoho response is not
+  //     owner-filtered and 76% of tasks here have more than one owner. Their own work
+  //     reaches them through the scoped roster feed instead.
+  if (method === 'GET' && !isFullAccess(session.user.role)) {
+    const single = url.pathname.match(/\/tasks\/(\d+)(?:\/|$)/);
+    if (single) {
+      if (!(await taskIsInScope(single[1], session.user))) {
+        console.log(`[Auth] READ BLOCKED cross-team ${session.user.email} task=${single[1]}`);
+        return json({ error: 'FORBIDDEN', message: 'You can only view tasks your own team owns.' }, 403);
+      }
+    } else {
+      const list = url.pathname.match(/\/projects\/(\d+)\/tasks\/?$/);
+      if (list) {
+        console.log(`[Auth] READ BLOCKED project-tasks-list ${session.user.email} project=${list[1]}`);
+        return json({ error: 'FORBIDDEN', message: 'Your board already shows your team; raw project task lists are partner-only.' }, 403);
+      }
+    }
+  }
+
   // ── Role-based write guard ──────────────────────────────────────────────────
   // The proxy token is scoped ZohoProjects.tasks.ALL, so POST / PATCH / DELETE calls
   // execute for real on Zoho regardless of what the client thinks its role is. A
@@ -41,6 +71,30 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
   if (method !== 'GET' && !canWrite(session.user.role)) {
     console.log(`[Auth] Write BLOCKED role=${session.user.role} method=${method} path=${url.pathname}`);
     return json({ error: 'FORBIDDEN', message: 'Write operations require manager role or above.' }, 403);
+  }
+
+  // ── Manager writes are scoped to their own team (v27.60) ────────────────────
+  // canWrite() above only answers "may this role write at all". It let a team leader
+  // edit ANY task in the portal, including another team's client work — the leader has
+  // no way to see those tasks on their board, but the proxy passes the id straight
+  // through to a token scoped ZohoProjects.tasks.ALL, so a crafted request wrote fine.
+  //
+  // partner/controller stay unscoped. A manager may write only to a task the roster
+  // attributes to someone they can see.
+  //
+  // FAIL-CLOSED, including for a task too new to have been swept: taskIsInScope returns
+  // false when the index cannot attribute the task, so the manager gets a clear refusal
+  // and can retry after the next sweep. Allowing the write instead would mean an
+  // unattributable task is writable by everyone, which is exactly backwards.
+  if (method !== 'GET' && !isFullAccess(session.user.role)) {
+    const target = url.pathname.match(/\/tasks\/(\d+)(?:\/|$)/);
+    if (target && !(await taskIsInScope(target[1], session.user))) {
+      console.log(`[Auth] Write BLOCKED cross-team ${session.user.email} task=${target[1]}`);
+      return json({
+        error: 'FORBIDDEN',
+        message: 'You can only change tasks your own team owns.',
+      }, 403);
+    }
   }
 
   // Buffer the body once: it is needed for the audit peek, the reassign guard, and

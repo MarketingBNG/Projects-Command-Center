@@ -8,6 +8,8 @@
 // behaviour (shareable deep links, browser-back between tabs) that nobody asked for.
 
 import { createContext, useContext, useMemo, useReducer } from 'react';
+import type { PendingMap } from './reschedule.ts';
+import type { PriorityOrder, SortKey } from './sort.ts';
 import type { Task } from './types.ts';
 
 // flagTargetTaskId / the 'flagTarget' action were removed. They were dead twice over:
@@ -20,6 +22,15 @@ export interface AppState {
   activeTab: string;
   selectedTaskId: string | null;
   lastSync: number | null;
+  /** When the SWEEP built the snapshot (ms), not when the browser fetched it. Drives
+   *  the freshness pill and the stale banner — see lib/freshness.ts. */
+  snapshotBuilt: number | null;
+  /** How tasks are ordered inside each person's box. */
+  sort: SortKey;
+  /** The team-wide manual order, { zohoTaskId: rank }. Null until first loaded. */
+  priorityOrder: PriorityOrder | null;
+  /** Due dates written from here that the swept snapshot has not caught up to yet. */
+  pendingDue: PendingMap;
   eodDismissed: boolean;
   collapsedTeams: Set<string>;
   weekViewMode: 'kanban' | 'day';
@@ -37,6 +48,10 @@ export const initialState: AppState = {
   activeTab: 'today',
   selectedTaskId: null,
   lastSync: null,
+  snapshotBuilt: null,
+  sort: 'due',
+  priorityOrder: null,
+  pendingDue: {},
   eodDismissed: false,
   collapsedTeams: new Set(),
   weekViewMode: 'kanban',
@@ -46,7 +61,11 @@ export const initialState: AppState = {
 };
 
 export type Action =
-  | { type: 'setTasks'; tasks: Task[]; hasRealData: boolean; lastSync: number | null }
+  | { type: 'setTasks'; tasks: Task[]; hasRealData: boolean; lastSync: number | null; snapshotBuilt?: number | null }
+  | { type: 'setSort'; sort: SortKey }
+  | { type: 'setPriorityOrder'; order: PriorityOrder }
+  | { type: 'setPendingDue'; pending: PendingMap }
+  | { type: 'patchTask'; id: string; patch: Partial<Task> }
   | { type: 'switchTab'; tab: string }
   | { type: 'selectTask'; id: string | null }
   | { type: 'dismissEod' }
@@ -64,7 +83,14 @@ function toggle<T>(set: Set<T>, v: T): Set<T> {
 
 export function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
-    case 'setTasks':      return { ...s, tasks: a.tasks, hasRealData: a.hasRealData, lastSync: a.lastSync };
+    case 'setSort':       return { ...s, sort: a.sort };
+    case 'setPriorityOrder': return { ...s, priorityOrder: a.order };
+    case 'setPendingDue': return { ...s, pendingDue: a.pending };
+    // Optimistic single-task edit: the board must move the moment the user acts, not a
+    // network round trip later.
+    case 'patchTask':     return { ...s, tasks: s.tasks.map((t) => (t.zohoTaskId === a.id ? { ...t, ...a.patch } : t)) };
+    case 'setTasks':      return { ...s, tasks: a.tasks, hasRealData: a.hasRealData, lastSync: a.lastSync,
+                                     snapshotBuilt: a.snapshotBuilt !== undefined ? a.snapshotBuilt : s.snapshotBuilt };
     case 'switchTab':     return { ...s, activeTab: a.tab };
     case 'selectTask':    return { ...s, selectedTaskId: a.id };
     case 'dismissEod':    return { ...s, eodDismissed: true };

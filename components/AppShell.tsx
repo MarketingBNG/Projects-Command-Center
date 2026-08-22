@@ -12,23 +12,33 @@ import { signOut } from 'next-auth/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DetailPanel from './DetailPanel';
 import EodBanner from './EodBanner';
+import StaleBanner from './StaleBanner';
 import { IndexBuilding, IndexFailed } from './IndexBuilding';
 import SettingsPanel from './SettingsPanel';
 import Sidebar from './Sidebar';
 import TabPanels from './TabPanels';
 import Topbar, { type SyncState } from './Topbar';
 import { LeaveModal, TaskModal, type NewTask } from './modals/Modals';
+import Shortcuts from './Shortcuts';
+import RescheduleModal from './modals/Reschedule';
+import { RequestsModal, RequestTaskModal, type TaskRequestRow } from './modals/Requests';
+import { loadPriorityOrder } from '@/lib/priority-client';
+import { applyPending, type PendingMap } from '@/lib/reschedule';
 import { useToast } from './Toast';
 import { useStore } from '@/lib/store';
 import { canWrite, getTrackedTasks, isFullAccess } from '@/lib/roles';
 import { getAlertTasks } from '@/lib/tasks';
-import { normStat } from '@/lib/format';
+import { fmtDate, normStat } from '@/lib/format';
 import { loadSettings, readTaskCache, writeTaskCache } from '@/lib/client-cache';
 import { runSweep, type SweepProgress } from '@/lib/sweep';
 import { toIsoDate, toZohoDate } from '@/lib/zoho-date';
 import type { CurrentUser, ProjectMetaRow, Task } from '@/lib/types';
 
-const DEFAULT_POLL_MIN = 15;
+// DEFAULT_POLL_MIN (15) was here. v27.50 replaced the default with a 30s visible-tab
+// poll; an explicit pollMinutes in settings still overrides it, so nothing that was
+// configured is ignored.
+/** Near-real-time poll of the cached snapshot while the tab is visible. */
+const LIVE_REFRESH_MS = 30_000;
 const PORTAL = 'bngadvisorsprivateltd';
 
 export default function AppShell({ user }: { user: CurrentUser }) {
@@ -36,12 +46,27 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   const toast = useToast();
   const [sync, setSync] = useState<SyncState>('warn');
   const [syncText, setSyncText] = useState('Syncing…');
+  // First moment we saw a snapshot with NO build time. Almost always a rebuild in
+  // flight, so the UI stays calm for REBUILD_GRACE_MS before it escalates — see
+  // lib/freshness.ts. Held here, not in the store: it is a property of this tab's
+  // session, not of the data.
+  const [unknownSince, setUnknownSince] = useState<number | null>(null);
+  // A ref, not state: loadTasks reads it inside a callback that must not be re-created
+  // every time a pin changes, or the poll interval would be torn down and rebuilt.
+  const pendingRef = useRef<PendingMap>({});
   const [projectMeta, setProjectMeta] = useState<Record<string, ProjectMetaRow>>({});
   const inFlight = useRef(false);
   const [building, setBuilding] = useState<SweepProgress | null>(null);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [taskModal, setTaskModal] = useState(false);
+  const [requestModal, setRequestModal] = useState(false);
+  const [reschedule, setReschedule] = useState<{ task: Task; iso: string } | null>(null);
+  const [requestsModal, setRequestsModal] = useState(false);
+  const [requestCount, setRequestCount] = useState(0);
+  // Set when a leader clicks "Create task" on a member's request: seeds the Add-Task
+  // form, and marks that request resolved once the task is actually created.
+  const [fromRequest, setFromRequest] = useState<TaskRequestRow | null>(null);
   const [leaveModal, setLeaveModal] = useState(false);
 
   // Reads the index. Returns 'missing' when no sweep has ever completed, which is a
@@ -55,11 +80,26 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         return 'error';
       }
       const d = await r.json();
-      const tasks: Task[] = (d.tasks || []).map(fromSwept);
-      dispatch({ type: 'setTasks', tasks, hasRealData: true, lastSync: Date.now() });
+      const raw: Task[] = (d.tasks || []).map(fromSwept);
+      // Re-apply any due date written from here that the snapshot has not caught up to.
+      // The index only changes when a sweep runs, so without this a reschedule would be
+      // silently reverted by the next 30s poll — see lib/reschedule.ts.
+      const pinned = applyPending(raw, pendingRef.current);
+      pendingRef.current = pinned.pending;
+      dispatch({ type: 'setPendingDue', pending: pinned.pending });
+      const tasks = pinned.tasks;
+      // v27.55: the pill used to read `Synced <browser clock>` here — the time WE fetched,
+      // which went green on every pull of a cached copy however old it was, directly
+      // contradicting the banner underneath it. The only honest number is when the SWEEP
+      // built the snapshot, so that is what is stored and what both now render from.
+      const builtMs = d.built ? Date.parse(d.built) : null;
+      dispatch({
+        type: 'setTasks', tasks, hasRealData: true, lastSync: Date.now(),
+        snapshotBuilt: Number.isFinite(builtMs as number) ? (builtMs as number) : null,
+      });
       writeTaskCache(tasks);
       setSync('ok');
-      setSyncText(`Synced ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}`);
+      setSyncText('');   // Topbar derives the text from the snapshot's real age.
       return 'ok';
     } catch (e) {
       setSync('fail'); setSyncText('Sync failed — network');
@@ -115,14 +155,77 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     }
   }, [dispatch]);
 
-  // The auto-poll (index.html:4941-4951). Interval comes from cc_settings, read inside
-  // the effect — never during render.
+  // The auto-poll. v27.50 made this near-real-time: every 30s while the tab is VISIBLE,
+  // paused when hidden, and an immediate refresh the moment you switch back. The read is
+  // cheap — the cached snapshot, not a Zoho call — so a completed sweep shows within
+  // ~30s of you looking at it. The freshness ceiling is unchanged; this only shortens
+  // the gap between the data being ready and you seeing it.
+  //
+  // The guards matter more than the interval. Re-rendering the list under an open dialog
+  // or flyout moves things the user is reading, and mid-drag it destroys the drag. A
+  // configured pollMinutes still wins if someone set one, so the setting is not ignored.
   useEffect(() => {
+    const configuredMin = Number(loadSettings().pollMinutes);
+    const everyMs = configuredMin > 0 ? configuredMin * 60 * 1000 : LIVE_REFRESH_MS;
+
+    // Modals are Radix dialogs now, so this probes what Radix puts in the DOM. It used
+    // to look for '.overlay.show', the class the old hand-rolled shell toggled; that
+    // class no longer exists on anything, so leaving it would pin this to false and let
+    // the 30s poll re-render the board under an open dialog — the exact thing the note
+    // above forbids. data-state is matched explicitly because Radix keeps the node
+    // mounted briefly while the exit animation runs.
+    const busy = () => document.querySelector('[data-slot="dialog-overlay"][data-state="open"]') !== null
+      || document.getElementById('detail-panel')?.classList.contains('open') === true;
+
     fetchAndRender();
-    const mins = Number(loadSettings().pollMinutes) || DEFAULT_POLL_MIN;
-    const id = setInterval(fetchAndRender, mins * 60 * 1000);
-    return () => clearInterval(id);
+    const id = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (busy()) return;
+      fetchAndRender();
+    }, everyMs);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !busy()) fetchAndRender();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
   }, [fetchAndRender]);
+
+  // The shared priority order. Refreshed on the same cadence as the board so a
+  // teammate's reorder shows up here; loadPriorityOrder() itself declines to answer
+  // while one of OUR pushes is still in flight, so a poll can never undo a drag the
+  // user just made. See lib/priority-client.ts.
+  useEffect(() => {
+    let alive = true;
+    const pull = async () => {
+      const order = await loadPriorityOrder();
+      if (alive && order) dispatch({ type: 'setPriorityOrder', order });
+    };
+    pull();
+    const id = setInterval(pull, 60_000);
+    return () => { alive = false; clearInterval(id); };
+  }, [dispatch]);
+
+  // Leaders: the open-request count behind the sidebar badge. Members never call it —
+  // the endpoint returns an empty list for them, and asking would just be noise.
+  const loadRequestCount = useCallback(async () => {
+    if (!canWrite(user.role)) return;
+    try {
+      const r = await fetch('/api/task-request', { cache: 'no-store' });
+      const j = await r.json().catch(() => ({}));
+      setRequestCount((j.requests || []).length);
+    } catch { /* the badge simply stays as it was */ }
+  }, [user.role]);
+
+  useEffect(() => { loadRequestCount(); }, [loadRequestCount]);
+
+  // Rebuild-grace timer for the freshness UI: when a snapshot arrives with no build
+  // time that is almost always a sweep in flight, so the banner stays calm for a while
+  // before escalating. See lib/freshness.ts.
+  useEffect(() => {
+    if (state.snapshotBuilt) setUnknownSince(null);
+    else setUnknownSince((prev) => prev ?? Date.now());
+  }, [state.snapshotBuilt]);
 
   // Project map: client / service / partner / CRM link for every project. Cheap and
   // cached server-side for 12h, so one fetch per session is enough.
@@ -221,17 +324,10 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     }
   };
 
-  const changeStatus = async (task: Task, status: string) => {
-    const params = new URLSearchParams();
-    params.set('custom_status', status);
-    try {
-      await zohoPost(`/portal/${PORTAL}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/`, params);
-      toast('Status updated', 'success');
-      fetchAndRender();
-    } catch (e) {
-      toast('Update failed: ' + (e as Error).message, 'error');
-    }
-  };
+  // changeStatus() was here. It sent custom_status=<status NAME>; Zoho's parameter takes
+  // the status ID, so the call succeeded, wrote nothing, and toasted "Status updated"
+  // anyway. Removed with the kanban drag that was its only caller — see the header of
+  // components/views/Week.tsx for what restoring it would need.
 
   const toggleUrgent = async (task: Task) => {
     const nowUrgent = String(task.priority || '').toLowerCase() !== 'high';
@@ -269,6 +365,32 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   // (409 REASSIGN_DISABLED) because it REPLACES the owner set, and 76% of tasks here
   // are co-owned. A task therefore lands unassigned and is picked up in Zoho — which
   // is honest, and far better than a create path that quietly strips co-owners.
+  // v27.49: the one write that changes a client commitment date. Optimistic so the drag
+  // feels immediate, pinned so the poll cannot undo it, and reverted in full if Zoho
+  // refuses — a card that stays moved after a failed write is a lie about a deadline.
+  const rescheduleTask = async (task: Task, newIso: string) => {
+    const zd = toZohoDate(newIso);
+    if (!zd) { toast(`"${newIso}" is not a valid date`, 'error'); return; }
+
+    const prevPending = { ...pendingRef.current };
+    pendingRef.current = { ...pendingRef.current, [task.zohoTaskId]: { iso: newIso, since: Date.now() } };
+    dispatch({ type: 'setPendingDue', pending: pendingRef.current });
+    dispatch({ type: 'patchTask', id: task.zohoTaskId, patch: { dueDate: newIso } });
+
+    const params = new URLSearchParams();
+    params.set('end_date', zd);
+    try {
+      await zohoPost(`/portal/${PORTAL}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/`, params);
+      toast(`Rescheduled to ${fmtDate(newIso)}`, 'success');
+      fetchAndRender();
+    } catch (e) {
+      pendingRef.current = prevPending;
+      dispatch({ type: 'setPendingDue', pending: prevPending });
+      dispatch({ type: 'patchTask', id: task.zohoTaskId, patch: { dueDate: task.dueDate } });
+      toast('Reschedule failed — put back. ' + (e as Error).message, 'error');
+    }
+  };
+
   const createTask = async (t: NewTask) => {
     if (!t.projectId) {
       throw new Error('Pick a project first — Zoho has nowhere to put a task without one.');
@@ -282,29 +404,46 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     if (zd) params.set('end_date', zd);
 
     await zohoPost(`/portal/${PORTAL}/projects/${t.projectId}/tasks/`, params);
+
+    // v27.69: if this task came from a member's request, mark that request resolved —
+    // but only now, after Zoho accepted the create. Resolving it when the leader merely
+    // OPENED the form would drop the request on a cancel or a failed save, and the
+    // member would never know their ask had vanished.
+    if (fromRequest) {
+      try {
+        await fetch('/api/task-request?id=' + encodeURIComponent(fromRequest.id), { method: 'DELETE' });
+      } catch { /* the task exists either way; the leader can dismiss the request by hand */ }
+      setFromRequest(null);
+      loadRequestCount();
+    }
+
     // Only after Zoho accepted it. A refresh on a failed create would show the old
     // list and read as "created, but missing".
     fetchAndRender();
   };
 
   return (
-    <div id="app" style={{ display: 'flex' }}>
+    <div className="flex h-screen overflow-hidden">
       <Sidebar
         user={user}
         alertCount={alertCount}
         canCreate={canWrite(user.role)}
-        onAddTask={() => setTaskModal(true)}
+        requestCount={requestCount}
+        onAddTask={() => { setFromRequest(null); setTaskModal(true); }}
+        onRequestTask={() => setRequestModal(true)}
+        onOpenRequests={() => setRequestsModal(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onSignOut={() => signOut({ callbackUrl: '/' })}
       />
 
-      <div id="main">
+      <div className="flex flex-1 flex-col overflow-hidden">
         <Topbar
           user={user}
           subtitle={subtitle}
           alertCount={alertCount}
           sync={sync}
           syncText={syncText}
+          unknownSince={unknownSince}
           onOpenSettings={() => setSettingsOpen(true)}
           onShowDebug={() => {
             console.log('[Debug]', {
@@ -318,7 +457,17 @@ export default function AppShell({ user }: { user: CurrentUser }) {
 
         <EodBanner />
 
-        <div id="content">
+        {/* The ID is a hook, not styling: Shortcuts.tsx resolves the '/' shortcut with
+            querySelector('#content .bd-search, #content input[type="text"]'). */}
+        <div id="content" className="flex-1 overflow-y-auto p-5">
+          {/* Above the views, not inside them: a frozen board must announce itself
+              wherever you are, not only on the tab that happens to show dates. */}
+          <StaleBanner
+            snapshotBuilt={state.snapshotBuilt}
+            unknownSince={unknownSince}
+            isFullAccess={isFullAccess(user.role)}
+            onRefresh={isFullAccess(user.role) ? () => fetchAndRender() : undefined}
+          />
           {/* The build states replace the views entirely. Rendering an empty task list
               under a progress bar would say "this person has no work", which is a
               claim about a colleague and must never be a side effect of missing data.
@@ -334,8 +483,12 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                   tracked={tracked}
                   onOpen={(id) => dispatch({ type: 'selectTask', id })}
                   onManageLeave={() => setLeaveModal(true)}
-                  onStatusChange={changeStatus}
-                  onToast={toast}
+                  onQuickAdd={canWrite(user.role)
+                    ? () => { setFromRequest(null); setTaskModal(true); }
+                    : undefined}
+                  onReschedule={isFullAccess(user.role)
+                    ? (task, iso) => setReschedule({ task, iso })
+                    : undefined}
                 />
               )}
         </div>
@@ -351,7 +504,37 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       />
 
       <SettingsPanel user={user} open={settingsOpen} onClose={() => setSettingsOpen(false)} onRefresh={fetchAndRender} />
-      <TaskModal show={taskModal} projects={projectMeta} onClose={() => setTaskModal(false)} onSubmit={createTask} />
+      <TaskModal
+        show={taskModal}
+        projects={projectMeta}
+        prefill={fromRequest ? { name: fromRequest.name, due: fromRequest.due } : null}
+        onClose={() => { setTaskModal(false); setFromRequest(null); }}
+        onSubmit={createTask}
+      />
+      <Shortcuts
+        user={user}
+        anyOverlayOpen={taskModal || requestModal || requestsModal || leaveModal || settingsOpen || !!selected}
+        onNewTask={() => (canWrite(user.role) ? (setFromRequest(null), setTaskModal(true)) : setRequestModal(true))}
+        onRefresh={() => fetchAndRender()}
+        onCloseAll={() => {
+          setTaskModal(false); setRequestModal(false); setRequestsModal(false);
+          setLeaveModal(false); setSettingsOpen(false);
+          dispatch({ type: 'selectTask', id: null });
+        }}
+      />
+      <RescheduleModal
+        task={reschedule?.task || null}
+        targetIso={reschedule?.iso || ''}
+        onClose={() => setReschedule(null)}
+        onConfirm={(task, iso) => rescheduleTask(task, iso)}
+      />
+      <RequestTaskModal show={requestModal} onClose={() => setRequestModal(false)} />
+      <RequestsModal
+        show={requestsModal}
+        onClose={() => setRequestsModal(false)}
+        onCreate={(rq) => { setFromRequest(rq); setRequestsModal(false); setTaskModal(true); }}
+        onChanged={loadRequestCount}
+      />
       <LeaveModal show={leaveModal} onClose={() => setLeaveModal(false)} />
     </div>
   );
@@ -369,6 +552,18 @@ function fromSwept(s: Record<string, any>): Task {
     dueDate: s.due || '',
     ownerName: s.on || '',
     ownerZpuid: s.oz || '',
+    // Carry EVERY roster owner through, not just s.on. Dropping this is what hid 44% of
+    // co-owned tasks from every owner but the first — see Task.owners in lib/types.ts.
+    owners: Array.isArray(s.owners)
+      ? (s.owners as { e?: string; n?: string; z?: string; w?: string }[])
+        .filter((o) => o && (o.e || o.n))
+        .map((o) => ({
+          email: String(o.e || '').toLowerCase(),
+          name: String(o.n || ''),
+          zpuid: String(o.z || ''),
+          work: String(o.w || ''),
+        }))
+      : undefined,
     priority: s.pr || '',
     account: s.pname || '',
     project: s.pname || '',

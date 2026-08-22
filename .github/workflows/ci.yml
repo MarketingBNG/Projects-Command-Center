@@ -1,0 +1,32 @@
+name: CI
+
+# The repo already had lint, a typecheck and 258 assertions across 7 suites — and
+# nothing ran them. secret-scan.yml was the only workflow, so a push that broke the
+# build or a test went green. This makes those checks load-bearing.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # npm ci, not npm install: installs exactly the lockfile and fails if
+      # package.json and package-lock.json have drifted apart.
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      - run: npm test

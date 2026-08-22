@@ -68,3 +68,7 @@ tmp/
 *.tmp
 *.bak
 ~$*
+
+# Playwright visual harness: holds a live session token and large PNG baselines.
+tools/visual/shots/
+tools/visual/fixture.json

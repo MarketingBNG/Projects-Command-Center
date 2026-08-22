@@ -19,6 +19,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { scopeProjectMeta } from '@/lib/task-scope';
 import { ZOHO_PORTAL, ZOHO_PORTAL_ID, ZOHO_PROJECTS_BASE, ZOHO_V3_BASE, PROJECT_META_TTL } from '@/lib/cache';
 import { kvGet, kvPut } from '@/lib/redis';
 import { getAccessToken } from '@/lib/zoho';
@@ -59,7 +60,11 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const cached = await kvGet(META_KEY);
   if (cached && url.searchParams.get('rebuild') !== '1') {
-    return new NextResponse(cached, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'HIT' } });
+    // v27.66: the FULL map stays cached; only the wire is trimmed. Without this a member
+    // whose board shows a dozen tasks could pull the firm's entire client list — 7,000+
+    // project→client names — from an endpoint that merely labels their own cards.
+    const scoped = await scopeProjectMeta(cached, session.user);
+    return new NextResponse(scoped, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'HIT' } });
   }
 
   const { token } = await getAccessToken();
@@ -180,5 +185,7 @@ export async function GET(request: NextRequest) {
   // 12h: projects change slowly, tasks change constantly.
   await kvPut(META_KEY, payload, PROJECT_META_TTL);
   console.log(`[ProjectMeta] built ${Object.keys(meta).length} projects over ${pages} pages`);
-  return new NextResponse(payload, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'MISS' } });
+  // Scope the freshly built map too — the cache write above keeps the full copy.
+  const scopedFresh = await scopeProjectMeta(payload, session.user);
+  return new NextResponse(scopedFresh, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'MISS' } });
 }

@@ -13,9 +13,12 @@
 // here are co-owned. Showing a button that always fails would be worse than showing none.
 
 import { useEffect, useState } from 'react';
+import { ActionButton } from '@/components/ui/action';
+import { CloseX } from './SettingsPanel';
 import { progColor, statLabel } from '@/lib/format';
 import { canWrite, isFullAccess } from '@/lib/roles';
 import { toIsoDate } from '@/lib/zoho-date';
+import Timeline from './Timeline';
 import type { CurrentUser, Task } from '@/lib/types';
 
 interface Comment { added_by?: string; author?: string; content?: string; notes?: string; created_time?: string }
@@ -66,7 +69,11 @@ export default function DetailPanel({
     return () => { cancelled = true; };
   }, [task]);
 
-  if (!task) return <div id="detail-panel" />;
+  // The closed state must still render the element with its id and WITHOUT .open:
+  // AppShell's poll guard asks document.getElementById('detail-panel')?.classList
+  // .contains('open'), so removing the node entirely would make "is a panel open?"
+  // permanently false and let the 30s refresh redraw the board under the flyout.
+  if (!task) return <div id="detail-panel" className="hidden" />;
 
   // canWrite, not the old canWriteTask. That helper claimed a member could edit their
   // own task, which the server has never permitted — so these inputs rendered enabled
@@ -94,22 +101,31 @@ export default function DetailPanel({
   ];
 
   return (
-    <div id="detail-panel" className="open">
-      <div className="dp-hdr">
-        <div className="dp-title" id="dp-title">{task.name || 'Task'}</div>
-        <div className="dp-close" onClick={onClose}>✕</div>
+    // .open is KEPT as a marker class — it carries no styling now, but AppShell reads
+    // it to decide whether a panel is open (see the note above).
+    <div
+      id="detail-panel"
+      className="open flex w-[400px] min-w-[400px] flex-col overflow-hidden
+        border-l border-[var(--border)] bg-[var(--bg2)]"
+    >
+      <div className="flex items-start gap-2 border-b border-[var(--border)] px-[18px] py-[14px]">
+        <div className="flex-1 text-[14px] font-semibold leading-[1.4] text-[var(--text)]" id="dp-title">
+          {task.name || 'Task'}
+        </div>
+        <CloseX onClick={onClose} />
       </div>
 
-      <div className="dp-body">
-        <div className="dp-sec">
-          <h4>Details</h4>
-          <div className="dp-meta-grid" id="dp-meta">
+      <div className="flex-1 overflow-y-auto px-[18px] py-[14px]">
+        <div className="mb-[18px]">
+          <DpH4>Details</DpH4>
+          <div className="grid grid-cols-2 gap-1.5" id="dp-meta">
             {meta.map((i) => (
-              <div key={i.l} className="dp-mi">
-                <div className="ml">{i.l}</div>
-                <div className="mv">
+              <div key={i.l} className="rounded-[var(--radius)] border border-[var(--border)]
+                bg-[var(--bg3)] px-2.5 py-2">
+                <div className="mb-0.5 text-[10px] text-[var(--text3)]">{i.l}</div>
+                <div className="text-[13px] font-medium text-[var(--text)]">
                   {i.link
-                    ? <a href={i.link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'none' }}>{i.v} ↗</a>
+                    ? <a href={i.link} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)] no-underline">{i.v} ↗</a>
                     : i.v}
                 </div>
               </div>
@@ -122,10 +138,10 @@ export default function DetailPanel({
             Today, Tomorrow, This Week, Overdue and the alert list all derive from it —
             so being able to see a task in the wrong column but not fix it was the
             sharpest gap in the panel. */}
-        <div className="dp-sec">
-          <h4>Due Date</h4>
+        <div className="mb-[18px]">
+          <DpH4>Due Date</DpH4>
           <input
-            type="date" className="dp-status-sel" id="dp-due" value={dueDate} disabled={!canEdit}
+            type="date" className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none px-2.5 py-[7px] text-[13px] [&>option]:bg-[var(--bg3)]" id="dp-due" value={dueDate} disabled={!canEdit}
             onChange={(e) => setDueDate(e.target.value)}
           />
           {!dueDate && (
@@ -135,22 +151,34 @@ export default function DetailPanel({
           )}
         </div>
 
-        <div className="dp-sec">
-          <h4>Progress</h4>
-          <div className="prog-edit">
+        <div className="mb-[18px]">
+          <DpH4>Progress</DpH4>
+          {/* accent-[var(--accent)] replaces `.prog-edit input[type=range]{accent-color}`.
+              accent-color is what tints the native range track and thumb; without it the
+              slider reverts to the browser's blue, which is close enough to --accent to
+              look almost right and be wrong. */}
+          <div className="flex items-center gap-2 rounded-[var(--radius)] border
+            border-[var(--border)] bg-[var(--bg3)] px-3 py-2">
             <input
               type="range" id="dp-slider" min={0} max={100} step={5}
+              className="flex-1 accent-[var(--accent)]"
               value={progress} disabled={!canEdit}
               onChange={(e) => setProgress(Number(e.target.value))}
             />
-            <span id="dp-pct" style={{ color: progColor(progress) }}>{progress}%</span>
+            <span
+              id="dp-pct"
+              className="min-w-8 text-right font-[family-name:var(--mono)] text-[13px] font-semibold"
+              style={{ color: progColor(progress) }}
+            >
+              {progress}%
+            </span>
           </div>
         </div>
 
-        <div className="dp-sec">
-          <h4>Status</h4>
+        <div className="mb-[18px]">
+          <DpH4>Status</DpH4>
           <select
-            className="dp-status-sel" id="dp-status" value={status} disabled={!canEdit}
+            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none px-2.5 py-[7px] text-[13px] [&>option]:bg-[var(--bg3)]" id="dp-status" value={status} disabled={!canEdit}
             onChange={(e) => setStatus(e.target.value)}
           >
             <option value="open">Open</option>
@@ -161,16 +189,16 @@ export default function DetailPanel({
           </select>
         </div>
 
-        <div className="dp-sec">
-          <h4>Notes</h4>
+        <div className="mb-[18px]">
+          <DpH4>Notes</DpH4>
           <textarea
-            className="dp-notes" id="dp-notes" value={notes} disabled={!canEdit}
+            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none min-h-[70px] resize-y px-2.5 py-2 text-[12px] transition-[border-color] duration-150" id="dp-notes" value={notes} disabled={!canEdit}
             onChange={(e) => setNotes(e.target.value)}
           />
         </div>
 
-        <div className="dp-sec">
-          <h4>Comments <span id="dp-cmt-count">{comments ? comments.length : '…'}</span></h4>
+        <div className="mb-[18px]">
+          <DpH4>Comments <span id="dp-cmt-count">{comments ? comments.length : '…'}</span></DpH4>
           <div id="dp-comments">
             {commentsError
               ? <div style={{ fontSize: 12, color: 'var(--text3)' }}>{commentsError}</div>
@@ -178,18 +206,25 @@ export default function DetailPanel({
                 ? <div style={{ fontSize: 12, color: 'var(--text3)' }}>Loading…</div>
                 : comments.length
                   ? comments.map((c, i) => (
-                      <div key={i} className="comment-item">
-                        <div className="comment-author">{c.added_by || c.author || '?'}</div>
-                        <div className="comment-text">{c.content || c.notes || ''}</div>
-                        <div className="comment-time">{c.created_time || ''}</div>
+                      <div key={i} className="mb-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] p-2.5">
+                        <div className="mb-0.5 text-[11px] font-semibold text-[var(--accent)]">{c.added_by || c.author || '?'}</div>
+                        <div className="text-[12px] leading-[1.5] text-[var(--text2)]">{c.content || c.notes || ''}</div>
+                        <div className="mt-0.5 text-[10px] text-[var(--text3)]">{c.created_time || ''}</div>
                       </div>
                     ))
                   : <div style={{ fontSize: 12, color: 'var(--text3)' }}>No comments yet</div>}
           </div>
         </div>
+
+        {/* v27.54: is this task moving, or dead? Comments + a last-change anchor +
+            (partners only) edits made through this dashboard. */}
+        <div className="mb-[18px]">
+          <DpH4>Activity</DpH4>
+          <Timeline user={user} task={task} comments={comments} />
+        </div>
       </div>
 
-      <div className="dp-actions" id="dp-actions">
+      <div className="flex flex-wrap gap-1.5 border-t border-[var(--border)] px-[18px] py-3" id="dp-actions">
         {/* Greyed-out inputs with no explanation read as a bug. Say why, and point at
             the place the person genuinely can act — they have their own Zoho login and
             their own rights there; it is only this dashboard that is a viewer. */}
@@ -199,21 +234,36 @@ export default function DetailPanel({
           </div>
         )}
         {canEdit && task.zohoTaskId && (
-          <button className="btn primary" onClick={() => onSave({ progress, status, description: notes, dueDate })}>⬆ Sync to Zoho</button>
+          <ActionButton look="primary" onClick={() => onSave({ progress, status, description: notes, dueDate })}>
+            ⬆ Sync to Zoho
+          </ActionButton>
         )}
+        {/* asChild so this stays a real <a>: it must remain middle-clickable and
+            open-in-new-tab-able, which a button with an onClick would not be. */}
         {zohoUrl && (
-          <a className="btn" href={zohoUrl} target="_blank" rel="noopener noreferrer">↗ Open in Zoho</a>
+          <ActionButton asChild>
+            <a href={zohoUrl} target="_blank" rel="noopener noreferrer">↗ Open in Zoho</a>
+          </ActionButton>
         )}
         {/* v27.6: the urgent flag writes Zoho's native `priority`, so the signal is
             visible and filterable inside Zoho Projects itself rather than trapped in
             this dashboard. */}
         {isFullAccess(user.role) && task.zohoTaskId && (
-          <button className="btn" onClick={() => onToggleUrgent(task)}>
+          <ActionButton onClick={() => onToggleUrgent(task)}>
             {isUrgent ? '⚪ Clear urgent' : '🔴 Mark urgent'}
-          </button>
+          </ActionButton>
         )}
-        <button className="btn" onClick={onClose}>Close</button>
+        <ActionButton onClick={onClose}>Close</ActionButton>
       </div>
     </div>
+  );
+}
+
+/** .dp-sec h4 — the small uppercase heading above each section of the flyout. */
+function DpH4({ children }: { children: React.ReactNode }) {
+  return (
+    <h4 className="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text3)]">
+      {children}
+    </h4>
   );
 }

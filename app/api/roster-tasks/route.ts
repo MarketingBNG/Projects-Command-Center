@@ -22,7 +22,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
 import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
-import { ALL_ROSTER } from '@/lib/roles';
+import { ALL_ROSTER, isFullAccess } from '@/lib/roles';
+import type { CurrentUser } from '@/lib/types';
 import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
 
 export const dynamic = 'force-dynamic';
@@ -68,14 +69,37 @@ function isKeyedCaller(request: NextRequest): boolean {
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
 
-  if (!isKeyedCaller(request)) {
+  const keyed = isKeyedCaller(request);
+  let viewer: CurrentUser | null = null;
+  if (!keyed) {
     const session = await getSession();
     if (!session?.user?.email) {
       return NextResponse.json({ error: 'SESSION_EXPIRED' }, { status: 401 });
     }
+    viewer = session.user;
   }
 
   const doSweep = url.searchParams.get('sweep') === '1';
+
+  // v27.72: the sweep burns Zoho's ~100-request/2-minute budget for the whole firm, so
+  // triggering it is a privileged action even though it only reads. Anyone signed in
+  // could otherwise loop ?sweep=1 and hold every colleague's board at "0 tasks" — a
+  // whole-board denial of service from an account with no write permission at all.
+  //
+  // Reading the cached snapshot stays open to every roster user; only building it is
+  // gated, to a partner/controller or the scheduled job.
+  //
+  // NOTE: this makes the scheduled sweep load-bearing. Before v27.72 a cold index
+  // rebuilt itself the moment anyone signed in; now, if the index expires and no senior
+  // signs in, a member meets the "Building the task index" screen and cannot clear it.
+  // .github/workflows/warm-index.yml is what keeps that from happening — if that job is
+  // not running, this gate is the reason the board looks stuck.
+  if ((doSweep || url.searchParams.get('restart') === '1') && !keyed && !isFullAccess(viewer?.role ?? null)) {
+    return NextResponse.json({
+      error: 'FORBIDDEN',
+      message: 'Only a partner/controller or the scheduled job may trigger a sweep.',
+    }, { status: 403 });
+  }
 
   if (!doSweep) {
     const cached = await kvGet(DATA_KEY);
@@ -245,6 +269,13 @@ export async function GET(request: NextRequest) {
           z: String(o.zpuid || ''),
           e: String(o.email || '').toLowerCase(),
           n: o.full_name || o.name || '',
+          // v28: this owner's ESTIMATE (owners_and_work.owners[].work_values, "HH:MM"),
+          // but ONLY when a human set it. copy_task_duration is a PER-TASK flag: true
+          // means work_values is Zoho's auto-derived duration×9h, which is not an
+          // estimate of anything and would render as confident nonsense. Gate on the
+          // flag rather than trying to spot bad values later.
+          w: (t.owners_and_work && t.owners_and_work.copy_task_duration)
+            ? '' : (o.work_values || ''),
         })),
         // Total owners including people outside the roster — lets the card show "+2"
         // so a partner can see the work is shared before reassigning it.

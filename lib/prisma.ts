@@ -12,6 +12,7 @@
 // pool refuses new ones. `globalThis` carries it across the dev-server hot reload for
 // the same reason.
 
+import { PrismaNeonHttp } from '@prisma/adapter-neon';
 import { PrismaClient } from './generated/prisma/client';
 
 const g = globalThis as unknown as { _prisma?: PrismaClient | null };
@@ -27,19 +28,31 @@ export function prisma(): PrismaClient | null {
     return null;
   }
 
-  // Prisma 7 needs either an Accelerate URL or a driver adapter. Prisma Postgres
-  // speaks the former over HTTP, which is also what makes it usable from a serverless
-  // function without a connection pooler in front of it. A plain `postgres://` URL is
-  // rejected LOUDLY here rather than failing later inside the first query, where the
-  // error reads as a database fault instead of a configuration one.
-  if (!url.startsWith('prisma+postgres://')) {
+  // Prisma 7 needs either an Accelerate URL or a driver adapter. Both are accepted:
+  //
+  //   prisma+postgres://  — Prisma Postgres, spoken over HTTP natively.
+  //   postgres(ql)://     — anything else, via the Neon HTTP driver adapter. The store
+  //                         is Neon, and its URL is a plain connection string.
+  //
+  // The HTTP driver rather than the WebSocket pool (PrismaNeon) on purpose: it needs no
+  // `ws` dependency on Node 20, which has no global WebSocket, and one HTTP request per
+  // query suits a serverless function with no long-lived connection to reuse. The trade
+  // is that it cannot do transactions — fine today, since nothing here opens one. If a
+  // $transaction ever appears, switch to PrismaNeon and add `ws`.
+  //
+  // An unrecognised protocol is still rejected LOUDLY here rather than failing later
+  // inside the first query, where the error reads as a database fault instead of a
+  // configuration one.
+  if (url.startsWith('prisma+postgres://')) {
+    g._prisma = new PrismaClient({ accelerateUrl: url });
+  } else if (/^postgres(ql)?:\/\//.test(url)) {
+    g._prisma = new PrismaClient({ adapter: new PrismaNeonHttp(url, {}) });
+  } else {
     throw new Error(
-      'DATABASE_URL must be a Prisma Postgres URL (prisma+postgres://…). '
-      + 'Got a different protocol — a direct postgres:// connection would need a driver adapter.',
+      'DATABASE_URL must be a Prisma Postgres URL (prisma+postgres://…) or a '
+      + 'postgres:// connection string. Got an unrecognised protocol.',
     );
   }
-
-  g._prisma = new PrismaClient({ accelerateUrl: url });
   return g._prisma;
 }
 

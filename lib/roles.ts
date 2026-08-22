@@ -72,7 +72,13 @@ export const ROLES_CONFIG: {
     // member of the Zoho Projects portal (checked against all 94 users on
     // 2026-08-15), so no Zoho task can be assigned to him and his card will read
     // "No tasks" until someone adds him as a portal user. Login works regardless.
-    { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
+    // TEMPORARY — Karan raised to partner (21 Aug 2026) to exercise the full-access UI,
+    // which no account had ever been signed in as. Role is changed in place rather than
+    // moving the entry into ROLES_CONFIG.partners, so reverting is a one-word edit and the
+    // zohoAlias / team / canLogTime facts below stay attached to him. isFullAccess() now
+    // returns true for this address: it can see every team member's tasks and write to Zoho.
+    // Put this back to 'member' once the walkthrough is done.
+    { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'partner', displayRole: 'Partner', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
     { name: 'Lakshya Dadhich', initials: 'LD', email: 'lakshya@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Lakshya Dadhich' },
   ],
 };
@@ -321,35 +327,60 @@ export function canSeeMatch(memberName: string, canSeeList: string[] | undefined
   });
 }
 
+/**
+ * Every roster member who owns this task.
+ *
+ * Ask this, never `matchMemberByName(t.ownerName)`, when deciding whose task it is.
+ * `ownerName` is the FIRST owner only, and 44% of tasks here have more than one — so
+ * name-matching alone answered "whose task is this" with one arbitrary owner and hid it
+ * from the rest. See Task.owners in lib/types.ts for the measured damage.
+ *
+ * Prefers `owners` (emails, exact). Falls back to name-matching when it is absent, which
+ * covers a task cached by an older build and every task constructed in a test.
+ */
+export function taskOwnerMembers(t: Task): Member[] {
+  if (t.owners?.length) {
+    const out: Member[] = [];
+    for (const o of t.owners) {
+      const byEmail = o.email
+        ? ALL_MEMBERS.find((m) => (m.email || '').toLowerCase() === o.email)
+        : null;
+      const m = byEmail || matchMemberByName(o.name);
+      if (m && !out.some((x) => x.name === m.name)) out.push(m);
+    }
+    if (out.length) return out;
+  }
+  const single = matchMemberByName(t.ownerName);
+  return single ? [single] : [];
+}
+
+/** Is `memberName` one of this task's roster owners? */
+export function taskIsOwnedBy(t: Task, memberName: string): boolean {
+  return taskOwnerMembers(t).some((m) => m.name === memberName);
+}
+
 export function getTrackedTasks(tasks: Task[], user: CurrentUser): Task[] {
+  // Every branch below asks about ALL owners, not just the first. A task co-owned by
+  // someone on your team and someone outside it is still your team's task.
   // Partners + Controllers: see all tracked team members
   if (isFullAccess(user.role)) {
-    return tasks.filter((t) => matchMemberByName(t.ownerName) !== null);
+    return tasks.filter((t) => taskOwnerMembers(t).length > 0);
   }
   if (isManager(user.role)) {
     const canSee = user.can_see || [];
-    return tasks.filter((t) => {
-      const m = matchMemberByName(t.ownerName);
-      if (!m) return false;
-      if (m.team === user.team) return true;  // own team
-      return canSeeMatch(m.name, canSee);     // cross-team visibility
-    });
+    return tasks.filter((t) => taskOwnerMembers(t).some(
+      (m) => m.team === user.team || canSeeMatch(m.name, canSee),
+    ));
   }
   // Member: own tasks + anyone in can_see list
   const canSee = user.can_see || [];
-  return tasks.filter((t) => {
-    const m = matchMemberByName(t.ownerName);
-    if (!m) return false;
-    if (m.name === user.name) return true;  // own tasks
-    return canSeeMatch(m.name, canSee);     // delegated visibility
-  });
+  return tasks.filter((t) => taskOwnerMembers(t).some(
+    (m) => m.name === user.name || canSeeMatch(m.name, canSee),
+  ));
 }
 
 export function getOwnTasks(tasks: Task[], user: CurrentUser): Task[] {
-  return tasks.filter((t) => {
-    const m = matchMemberByName(t.ownerName);
-    return !!m && m.name === user.name;
-  });
+  return tasks.filter((t) => taskIsOwnedBy(t, user.name));
 }
 
 /**
@@ -358,6 +389,37 @@ export function getOwnTasks(tasks: Task[], user: CurrentUser): Task[] {
  * manager → own team (+ can_see); member → self. Was visibleBoardMembers
  * at index.html:3783.
  */
+/**
+ * The roster email addresses a viewer is entitled to act on, lower-cased.
+ *
+ * Ported from allowedOwnerEmails() in the Cloudflare worker (v27.60), with one
+ * correction for this codebase: over there `can_see` held EMAIL addresses and was added
+ * verbatim. Here it holds NAMES ('Karan', 'Lakshya Dadhich' — see Shweta's entry), so
+ * adding the raw strings would have produced a set containing names that match no email
+ * and silently granted nothing. It is resolved through canSeeMatch() against the roster
+ * instead, which is the same rule the visibility helpers below already use.
+ *
+ * Always contains the viewer's own address, so a member gets exactly themselves.
+ */
+export function allowedOwnerEmails(user: CurrentUser): Set<string> {
+  const me = (user.email || '').toLowerCase();
+  const allowed = new Set<string>();
+  if (me) allowed.add(me);
+
+  const team = user.team || ALL_ROSTER.find((r) => (r.email || '').toLowerCase() === me)?.team || null;
+  if (isManager(user.role) && team) {
+    for (const r of ALL_ROSTER) if (r.team === team && r.email) allowed.add(r.email.toLowerCase());
+  }
+
+  const canSee = user.can_see || [];
+  if (canSee.length) {
+    for (const r of ALL_ROSTER) {
+      if (r.email && canSeeMatch(r.name, canSee)) allowed.add(r.email.toLowerCase());
+    }
+  }
+  return allowed;
+}
+
 export function visibleBoardMembers(user: CurrentUser): Record<string, Member[]> {
   const roster = ALL_MEMBERS.filter((m) => m.role === 'manager' || m.role === 'member');
   let vis: Member[];
@@ -378,7 +440,10 @@ export function visibleBoardMembers(user: CurrentUser): Record<string, Member[]>
 // TAB SET BY ROLE (was getTabsForRole)
 // ═══════════════════════════════════════════════════════════
 export function getTabsForRole(role: Role | null, name: string): Tab[] {
+  // 'My Work' is first for every role (v27.52): the question people open this with is
+  // "what is on MY plate", and every other tab answers a wider one.
   if (isFullAccess(role)) return [
+    { id: 'mywork',   label: 'My Work',                                icon: '🙋' },
     { id: 'board',    label: 'Board',                                  icon: '🗂️' },
     { id: 'active',   label: 'Active Now',                             icon: '⚡' },
     { id: 'today',    label: 'Today',                                  icon: '☀️' },
@@ -391,6 +456,7 @@ export function getTabsForRole(role: Role | null, name: string): Tab[] {
     { id: 'undated',  label: 'No Due Date',                            icon: '📌' },
   ];
   if (isManager(role)) return [
+    { id: 'mywork',   label: 'My Work',          icon: '🙋' },
     { id: 'board',    label: 'Board',            icon: '🗂️' },
     { id: 'active',   label: 'Active Now',       icon: '⚡' },
     { id: 'today',    label: 'Today',            icon: '☀️' },
@@ -402,6 +468,7 @@ export function getTabsForRole(role: Role | null, name: string): Tab[] {
     { id: 'undated',  label: 'No Due Date',      icon: '📌' },
   ];
   return [
+    { id: 'mywork',   label: 'My Work',        icon: '🙋' },
     { id: 'board',    label: 'My Board',       icon: '🗂️' },
     { id: 'active',   label: 'My Active Work', icon: '⚡' },
     { id: 'today',    label: 'My Tasks Today', icon: '☀️' },

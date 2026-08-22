@@ -3,12 +3,18 @@
 // Port of renderToday and its three role variants (index.html:3025-3414).
 
 import { useStore } from '@/lib/store';
+import { StatsRow, StatCard, NoTasks } from '@/components/ui/layout';
+import { TeamGrid } from '@/components/ui/member-card';
 import MemberTaskBox, { MemberCondensed } from '../MemberTaskBox';
-import TaskTable, { StatCard } from '../TaskTable';
+import CapacityStrip from '../CapacityStrip';
+import SortBar from '../SortBar';
+import { useReorder } from '../useReorder';
+import { applySort } from '@/lib/sort';
+import TaskTable from '../TaskTable';
 import TimelogAlert from '../TimelogAlert';
 import {
   ALL_MEMBERS, canSeeMatch, getOwnTasks, isFullAccess, isManager,
-  matchMemberByName, ROLES_CONFIG, teamColor,
+  ROLES_CONFIG, taskIsOwnedBy, teamColor,
 } from '@/lib/roles';
 import { isOverdue, isToday } from '@/lib/format';
 import type { CurrentUser, Member, Task } from '@/lib/types';
@@ -21,21 +27,24 @@ const isTodayishPartner = (t: Task) =>
 const isDone = (t: Task) => t.progress >= 100 || t.status === 'done';
 
 export default function Today({
-  user, tracked, onOpen, onManageLeave,
+  user, tracked, onOpen, onManageLeave, onQuickAdd,
 }: {
   user: CurrentUser; tracked: Task[]; onOpen: (id: string) => void; onManageLeave: () => void;
+  onQuickAdd?: (member: Member) => void;
 }) {
-  if (isFullAccess(user.role)) return <TodayPartner user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} />;
-  if (isManager(user.role)) return <TodayManager user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} />;
+  if (isFullAccess(user.role)) return <TodayPartner user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} onQuickAdd={onQuickAdd} />;
+  if (isManager(user.role)) return <TodayManager user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} onQuickAdd={onQuickAdd} />;
   return <TodayMember user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} />;
 }
 
 const HEADERS = ['Task', 'Assignee', 'Status', '%', 'Priority'];
 
-function TodayPartner({ user, tracked, onOpen, onManageLeave }: {
+function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
   user: CurrentUser; tracked: Task[]; onOpen: (id: string) => void; onManageLeave: () => void;
+  onQuickAdd?: (member: Member) => void;
 }) {
   const { state, dispatch } = useStore();
+  const onReorder = useReorder(user);
   const todayTasks = tracked.filter(isTodayishPartner);
   const done = todayTasks.filter(isDone).length;
   const ov = todayTasks.filter((t) => isOverdue(t.dueDate, t.progress)).length;
@@ -70,50 +79,75 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave }: {
   ];
 
   return (
-    <div className="tab-panel active">
-      <div className="greeting-banner">
-        <div className="g-icon">{greetIcon}</div>
+    <div>
+      <div className="mb-[18px] flex items-center gap-3 rounded-[var(--radius2)]
+        border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg2),var(--bg3))]
+        px-[18px] py-[14px]">
+        <div className="text-[28px]">{greetIcon}</div>
         <div>
-          <div className="g-title">{greetTxt}, {user.name.split(' ')[0]}!</div>
-          <div className="g-sub">{todayTasks.length} tasks today · {done} done · {ov} overdue</div>
+          <div className="text-[17px] font-bold text-[var(--text)]">{greetTxt}, {user.name.split(' ')[0]}!</div>
+          <div className="mt-0.5 text-[12px] text-[var(--text2)]">{todayTasks.length} tasks today · {done} done · {ov} overdue</div>
         </div>
       </div>
 
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
 
-      <div className="stats-row">
+      {/* v28: how long today actually takes, per person. Invisible until real estimates
+          exist in Zoho — see lib/capacity.ts. */}
+      <CapacityStrip tasks={todayTasks} matchDay={() => true} />
+
+      <div className="mb-2 mt-1 flex justify-end"><SortBar /></div>
+
+      <StatsRow>
         <StatCard label="Total Today" value={todayTasks.length} />
-        <StatCard label="Completed" value={done} cls="c-green" />
-        <StatCard label="Overdue" value={ov} cls="c-red" />
-        <StatCard label="In Progress" value={todayTasks.filter((t) => t.status === 'inprogress').length} cls="c-blue" />
-      </div>
+        <StatCard label="Completed" value={done} tone="c-green" />
+        <StatCard label="Overdue" value={ov} tone="c-red" />
+        <StatCard label="In Progress" value={todayTasks.filter((t) => t.status === 'inprogress').length} tone="c-blue" />
+      </StatsRow>
 
       {groups.map((group) => {
         const groupTasks = todayTasks.filter((t) =>
-          group.members.some((m) => matchMemberByName(t.ownerName)?.name === m.name));
+          group.members.some((m) => taskIsOwnedBy(t, m.name)));
         const groupDone = groupTasks.filter(isDone).length;
         const collapsed = state.collapsedTeams.has(group.name);
         return (
-          <div key={group.name} className="team-section">
+          <div key={group.name} className="mb-2.5">
             <div
-              className="team-section-hdr"
+              // The 3px left edge is the team's colour, which comes from data, so it
+              // stays an inline style rather than becoming an arbitrary utility.
               style={{ borderLeft: `3px solid ${group.color}` }}
               onClick={() => dispatch({ type: 'toggleTeam', team: group.name })}
+              className="flex cursor-pointer select-none items-center gap-2.5
+                rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)]
+                px-[14px] py-2 transition-colors duration-100 hover:bg-[var(--bg3)]"
             >
-              <span className="ts-arrow">{collapsed ? '▶' : '▼'}</span>
-              <span className="ts-name">{group.name}</span>
-              <span className="ts-count">{groupTasks.length} tasks · {groupDone} done</span>
+              <span className="w-3 shrink-0 text-[10px] text-[var(--text3)]">{collapsed ? '▶' : '▼'}</span>
+              <span className="flex-1 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--text)]">
+                {group.name}
+              </span>
+              <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
+                px-2 py-0.5 text-[11px] text-[var(--text3)]">
+                {groupTasks.length} tasks · {groupDone} done
+              </span>
             </div>
-            <div className={`team-section-body${collapsed ? ' collapsed' : ''}`}>
-              {!collapsed && group.members.map((m) => (
+            {/* .team-section-body.collapsed was display:none. Since the members are
+                already guarded by !collapsed below, the collapsed grid would render
+                empty anyway — so this just does not render it, and the grid keeps a
+                single owner in TeamGrid. */}
+            {!collapsed && (
+            <TeamGrid>
+              {group.members.map((m) => (
                 <MemberTaskBox
                   key={m.name}
                   member={m}
-                  tasks={todayTasks.filter((t) => matchMemberByName(t.ownerName)?.name === m.name)}
+                  tasks={applySort(todayTasks.filter((t) => taskIsOwnedBy(t, m.name)), state.sort, state.priorityOrder)}
                   onOpen={onOpen}
+                  onReorder={onReorder}
+                  onQuickAdd={onQuickAdd}
                 />
               ))}
-            </div>
+            </TeamGrid>
+            )}
           </div>
         );
       })}
@@ -121,9 +155,12 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave }: {
   );
 }
 
-function TodayManager({ user, tracked, onOpen, onManageLeave }: {
+function TodayManager({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
   user: CurrentUser; tracked: Task[]; onOpen: (id: string) => void; onManageLeave: () => void;
+  onQuickAdd?: (member: Member) => void;
 }) {
+  const { state } = useStore();
+  const onReorder = useReorder(user);
   const ownTasks = getOwnTasks(tracked, user).filter(isTodayish);
 
   // v27.4: can_see is ADDITIVE, not a replacement. It previously replaced the team
@@ -135,21 +172,25 @@ function TodayManager({ user, tracked, onOpen, onManageLeave }: {
     m.name !== user.name && (m.team === user.team || canSeeMatch(m.name, canSee)));
 
   return (
-    <div className="tab-panel active">
+    <div>
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
-      <div className="sec-label amber">My Tasks</div>
+      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--yellow)]">My Tasks</div>
       <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks for you today" />
 
-      <div className="sec-label" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — {user.team}</div>
+      <CapacityStrip tasks={tracked.filter((t) => isTodayish(t))} matchDay={() => true} />
+
+      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — {user.team}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 8, marginTop: 8 }}>
         {teamMembers.length ? teamMembers.map((m) => (
           <MemberTaskBox
             key={m.name}
             member={m}
-            tasks={tracked.filter((t) => matchMemberByName(t.ownerName)?.name === m.name && isTodayish(t))}
+            tasks={applySort(tracked.filter((t) => taskIsOwnedBy(t, m.name) && isTodayish(t)), state.sort, state.priorityOrder)}
             onOpen={onOpen}
+            onReorder={onReorder}
+            onQuickAdd={onQuickAdd}
           />
-        )) : <div className="no-tasks">No team members found</div>}
+        )) : <NoTasks>No team members found</NoTasks>}
       </div>
     </div>
   );
@@ -167,20 +208,20 @@ function TodayMember({ user, tracked, onOpen, onManageLeave }: {
   if (canSee.length > 0) {
     const canSeeMembers = ALL_MEMBERS.filter((m) => canSeeMatch(m.name, canSee));
     return (
-      <div className="tab-panel active">
+      <div>
         <TimelogAlert user={user} onManageLeave={onManageLeave} />
-        <div className="sec-label indigo">My Tasks Today</div>
+        <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">My Tasks Today</div>
         <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks due today — great work! 🎉" />
-        <div className="sec-label" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — Overview</div>
+        <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — Overview</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 8, marginTop: 8 }}>
           {canSeeMembers.length ? canSeeMembers.map((m) => (
             <MemberTaskBox
               key={m.name}
               member={m}
-              tasks={tracked.filter((t) => matchMemberByName(t.ownerName)?.name === m.name && isTodayish(t))}
+              tasks={applySort(tracked.filter((t) => taskIsOwnedBy(t, m.name) && isTodayish(t)), state.sort, state.priorityOrder)}
               onOpen={onOpen}
             />
-          )) : <div className="no-tasks">No team members found</div>}
+          )) : <NoTasks>No team members found</NoTasks>}
         </div>
       </div>
     );
@@ -189,22 +230,22 @@ function TodayMember({ user, tracked, onOpen, onManageLeave }: {
   // Standard member view: own tasks + condensed read-only teammate row.
   const teammates = ALL_MEMBERS.filter((m) => m.team === user.team && m.name !== user.name);
   return (
-    <div className="tab-panel active">
+    <div>
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
-      <div className="sec-label indigo">My Tasks Today</div>
+      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">My Tasks Today</div>
       <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks due today — great work! 🎉" />
 
       {teammates.length > 0 && (
         <>
-          <div className="sec-label muted" style={{ marginTop: 16 }}>{user.team} — Overview (read-only)</div>
-          <div className="team-condensed-grid">
+          <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ marginTop: 16 }}>{user.team} — Overview (read-only)</div>
+          <div className="mb-4 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5">
             {teammates.map((tm) => (
               <MemberCondensed
                 key={tm.name}
                 member={tm}
                 // Deliberately the FULL task set, not `tracked`: a member's own scope
                 // excludes teammates, but this read-only strip is allowed to count them.
-                tasks={state.tasks.filter((t) => matchMemberByName(t.ownerName)?.name === tm.name && isTodayish(t))}
+                tasks={applySort(state.tasks.filter((t) => taskIsOwnedBy(t, tm.name) && isTodayish(t)), state.sort, state.priorityOrder)}
               />
             ))}
           </div>

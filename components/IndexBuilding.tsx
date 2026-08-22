@@ -13,12 +13,13 @@
 // must never be a side effect of missing data.
 
 import type { SweepProgress } from '@/lib/sweep';
+import { ActionButton } from '@/components/ui/action';
 
 export function IndexBuilding({ progress }: { progress: SweepProgress }) {
   return (
-    <div className="empty" style={{ paddingTop: 70 }}>
-      <div className="empty-icon">🗂️</div>
-      <div className="empty-title">
+    <div className="px-5 py-[50px] text-center text-[var(--text3)]" style={{ paddingTop: 70 }}>
+      <div className="mb-2.5 text-[42px]">🗂️</div>
+      <div className="mb-1.5 text-[15px] font-semibold text-[var(--text2)]">
         {progress.waiting ? 'Another session is building the index' : 'Building the task index'}
       </div>
       <div style={{ maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}>
@@ -49,9 +50,11 @@ export function IndexBuilding({ progress }: { progress: SweepProgress }) {
 
 export function IndexFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
-    <div className="empty" style={{ paddingTop: 70 }}>
-      <div className="empty-icon">⚠️</div>
-      <div className="empty-title">The task index could not be built</div>
+    <div className="px-5 pb-[50px] pt-[70px] text-center text-[var(--text3)]">
+      <div className="mb-2.5 text-[42px]">⚠️</div>
+      <div className="mb-1.5 text-[15px] font-semibold text-[var(--text2)]">
+        The task index could not be built
+      </div>
       <div style={{ maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}>
         {error}
       </div>
@@ -61,7 +64,7 @@ export function IndexFailed({ error, onRetry }: { error: string; onRetry: () => 
         open <a href="/api/health" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>/api/health</a>;
         its <code style={{ fontFamily: 'var(--mono)' }}>verdict</code> says what to do next.
       </div>
-      <button className="btn primary" style={{ marginTop: 18 }} onClick={onRetry}>Try again</button>
+      <ActionButton look="primary" className="mt-[18px]" onClick={onRetry}>Try again</ActionButton>
     </div>
   );
 }

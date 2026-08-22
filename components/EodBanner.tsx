@@ -28,13 +28,20 @@ export default function EodBanner() {
     return () => clearInterval(id);
   }, []);
 
+  // The empty element is still rendered when there is nothing to say: tools/visual/
+  // shoot.mjs hides #eod-banner by id before capturing, and the id has to exist.
   if (!msg || state.eodDismissed) return <div id="eod-banner" />;
 
   return (
-    <div id="eod-banner" className="show">
+    <div
+      id="eod-banner"
+      className="flex flex-shrink-0 items-center gap-3 border-b border-[rgba(239,68,68,.2)]
+        bg-[linear-gradient(135deg,rgba(239,68,68,.12),rgba(245,158,11,.08))]
+        px-5 py-[9px] text-[13px]"
+    >
       <span id="eod-msg">{msg}</span>
       <span
-        style={{ marginLeft: 'auto', cursor: 'pointer', fontWeight: 700 }}
+        className="ml-auto cursor-pointer font-bold"
         onClick={() => dispatch({ type: 'dismissEod' })}
       >✕</span>
     </div>

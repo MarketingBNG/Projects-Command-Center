@@ -34,8 +34,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // No theme provider and no colorScheme: the app is dark-only by design and has
   // never had a light palette. Anything that introduces `color-scheme` here would
   // repaint form controls and scrollbars that globals.css already styles.
+  //
+  // `dark` is a static class, not a toggle. shadcn components ship `dark:` variants
+  // and globals.css scopes that variant to `.dark *`, so without this the shadcn
+  // parts would resolve to their light branch inside an otherwise dark app. There
+  // is nothing to switch it off.
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`dark ${inter.variable} ${jetbrainsMono.variable}`}>
       <body><Providers>{children}</Providers></body>
     </html>
   );

@@ -1,0 +1,69 @@
+name: Warm task index
+
+# Keeps the Zoho task index built so nobody meets the "Building the task index" screen.
+#
+# Why here and not a Vercel cron: a full sweep is ~7 chunks with a 20s pause between
+# them, and app/api/roster-tasks/route.ts sets maxDuration = 60 — one request advances
+# one chunk and returns. A scheduler therefore has to CALL IT REPEATEDLY, which a
+# once-a-day Vercel cron cannot do. GitHub Actions has no per-step cap, so one job can
+# drive the whole sequence.
+#
+# The index lives 48h (DATA_TTL), so twice a day leaves margin for a failed run.
+# Authentication is the CRON_SECRET shared key — see isKeyedCaller() in the route.
+
+on:
+  schedule:
+    - cron: '30 1,13 * * *'   # 07:00 and 19:00 IST
+  workflow_dispatch:
+
+# Two runs sweeping at once would fight over Zoho's 100-request/2-minute budget. The
+# server also holds its own lock, but not queueing here keeps the logs readable.
+concurrency:
+  group: warm-index
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Drive the sweep to completion
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::APP_URL and CRON_SECRET repository secrets must both be set."
+            exit 1
+          fi
+
+          # MAX_CHUNKS in lib/sweep.ts is 40; a full sweep is ~7. 20 is generous
+          # headroom without letting a wedged sweep spin for the full timeout.
+          for i in $(seq 1 20); do
+            body=$(curl -sS --max-time 120 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$APP_URL/api/roster-tasks?sweep=1") || {
+                echo "::warning::request $i failed; retrying"; sleep 20; continue; }
+
+            ready=$(printf '%s' "$body" | jq -r '.ready // false')
+            locked=$(printf '%s' "$body" | jq -r '.locked // false')
+
+            if [ "$ready" = "true" ]; then
+              printf '%s' "$body" | jq -c '.counts'
+              echo "Index built after $i call(s)."
+              exit 0
+            fi
+
+            if [ "$locked" = "true" ]; then
+              echo "call $i: another sweep holds the lock; waiting"
+            else
+              echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
+            fi
+            sleep 20
+          done
+
+          # Never exit 0 here. A sweep that did not finish must fail the run, or a
+          # silently-stalled index looks identical to a healthy one.
+          echo "::error::Sweep did not reach ready:true within 20 calls."
+          exit 1

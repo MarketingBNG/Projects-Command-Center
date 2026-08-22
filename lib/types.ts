@@ -38,6 +38,29 @@ export interface Task {
   ownerName: string;
   ownerId?: string;
   ownerZpuid?: string;
+  /**
+   * EVERY roster owner of this task, not just the one Zoho happened to list first.
+   *
+   * 44% of tasks in this portal are co-owned (3,005 of 6,831; mean 2.33 owners, up to
+   * 6). `ownerName` above is the primary owner only, and while the sweep always stored
+   * the full list, the client dropped it — so a co-owned task rendered under one person
+   * and was invisible to everyone else who owned it. Measured on the live index, one
+   * person owned 2,229 tasks and the dashboard showed 13 of them, 1,731 of the missing
+   * ones still open.
+   *
+   * Optional because a task cached by an older build, or built in a test, has only
+   * `ownerName`; the owner helpers in lib/roles.ts fall back to it.
+   */
+  owners?: {
+    email: string;
+    name: string;
+    /** Zoho user id. The capacity strip keys on this, never on name — this portal has
+     *  several people who share a first name. */
+    zpuid?: string;
+    /** This owner's own estimate for the task, Zoho "HH:MM". Empty when Zoho
+     *  auto-derived it (v28: see the sweep's copy_task_duration gate). */
+    work?: string;
+  }[];
   priority?: string;
   description?: string;
   /** CRM account name, filled by the /api/projects/meta join in AppShell. Falls back

@@ -21,6 +21,13 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const days = Math.min(90, Math.max(1, parseInt(url.searchParams.get('days') || '7', 10)));
 
+  // v27.54: ?taskId= narrows the log to one task, for the detail flyout's activity
+  // timeline. Sanitised to digits and matched against the PATH rather than passed to any
+  // query, so a crafted value can only ever match nothing. The senior gate above is
+  // unchanged — this narrows what a partner sees, it does not widen who may look.
+  const taskId = (url.searchParams.get('taskId') || '').replace(/[^0-9]/g, '');
+  const taskPath = taskId ? new RegExp(`/tasks/${taskId}(/|$)`) : null;
+
   const since = new Date(Date.now() - (days - 1) * 86400000);
   since.setUTCHours(0, 0, 0, 0);
 
@@ -78,6 +85,12 @@ export async function GET(request: NextRequest) {
   await pruneAudit();
 
   out.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+
+  if (taskPath) {
+    const filtered = out.filter((e) => taskPath.test(String(e.path || '')));
+    out.length = 0;
+    out.push(...filtered);
+  }
 
   const byActor: Record<string, number> = {};
   for (const e of out) byActor[e.actor] = (byActor[e.actor] || 0) + 1;

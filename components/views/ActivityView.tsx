@@ -7,8 +7,14 @@
 // are demonstrably working.
 
 import { avatarProps, fmtDate, statClass, statLabel } from '@/lib/format';
+import {
+  MemberCard, MemberCardHeader, MemberCardBody, TeamGrid,
+} from '@/components/ui/member-card';
+import {
+  SectionHeader, Empty, StatusChip, DueDate, TaskLine, TaskLineMeta,
+} from '@/components/ui/layout';
 import { activeNowTasks, daysSinceTouch, evidenceChips, isOpenTask, stalledTasks } from '@/lib/tasks';
-import { matchMemberByName } from '@/lib/roles';
+import { matchMemberByName, taskOwnerMembers } from '@/lib/roles';
 import type { Task } from '@/lib/types';
 
 export default function ActivityView({
@@ -27,13 +33,14 @@ export default function ActivityView({
       ? 'Nothing shows recent activity. That may be genuine, or it may mean the last sync is stale — check the debug panel.'
       : 'Every open task has been touched in the last 14 days.';
     return (
-      <div className="tab-panel active">
-        <div className="sec-hdr"><h2>{title}</h2><span className="cnt">0</span></div>
-        <div className="empty">
-          <div className="empty-icon">{kind === 'active' ? '🌙' : '✅'}</div>
-          <div className="empty-title">{kind === 'active' ? 'No recent activity' : 'Nothing stalled'}</div>
-          <div>{msg}</div>
-        </div>
+      <div>
+        <SectionHeader title={title} count={0} />
+        <Empty
+          icon={kind === 'active' ? '🌙' : '✅'}
+          title={kind === 'active' ? 'No recent activity' : 'Nothing stalled'}
+        >
+          {msg}
+        </Empty>
       </div>
     );
   }
@@ -44,84 +51,100 @@ export default function ActivityView({
 
   const byMember: Record<string, Task[]> = {};
   for (const t of sorted) {
-    const m = matchMemberByName(t.ownerName);
-    const key = m ? m.name : 'Unassigned / outside the team';
-    (byMember[key] = byMember[key] || []).push(t);
+    const owners = taskOwnerMembers(t);
+    if (!owners.length) {
+      (byMember['Unassigned / outside the team'] ||= []).push(t);
+      continue;
+    }
+    for (const m of owners) (byMember[m.name] ||= []).push(t);
   }
 
   const openCount = tracked.filter(isOpenTask).length;
   const undatedPct = Math.round(100 * tracked.filter((t) => isOpenTask(t) && !t.dueDate).length / Math.max(1, openCount));
 
-  const bannerStyle: React.CSSProperties = {
-    background: 'var(--bg2)', border: '1px solid var(--border)',
-    borderLeft: `3px solid ${kind === 'active' ? 'var(--green)' : 'var(--red)'}`,
-    borderRadius: 6, padding: '10px 14px', marginBottom: 14,
-    fontSize: 12, color: 'var(--text2)', lineHeight: 1.5,
-  };
-
   return (
-    <div className="tab-panel active">
-      <div className="sec-hdr"><h2>{title}</h2><span className="cnt">{sorted.length}</span></div>
+    <div>
+      <SectionHeader title={title} count={sorted.length} />
 
-      <div style={bannerStyle}>
+      {/* Only the 3px left edge varies by kind, so it is a conditional utility rather
+          than the inline style object this used to build. */}
+      <div className={`mb-[14px] rounded-md border border-[var(--border)] border-l-[3px]
+        bg-[var(--bg2)] px-[14px] py-2.5 text-[12px] leading-[1.5] text-[var(--text2)] ${
+        kind === 'active' ? 'border-l-[var(--green)]' : 'border-l-[var(--red)]'}`}>
         {kind === 'active'
           ? `Work with evidence of activity — In Progress, touched in the last 3 days, or with time logged. Independent of due dates, because ${undatedPct}% of open tasks here have none.`
           : 'Open tasks nobody has touched in over 14 days, oldest first. These are the engagements that go quiet without anyone noticing.'}
       </div>
 
-      <div className="team-section-body">
+      <TeamGrid>
         {Object.entries(byMember).map(([name, ts]) => {
           const { initials, style } = avatarProps(name, 26);
           return (
-            <div key={name} className="member-task-box">
-              <div className="mtb-header">
-                <div className="avatar" style={style}>{initials}</div>
-                <div className="mtb-info">
-                  <div className="mtb-name">{name}</div>
-                  <div className="mtb-role">{matchMemberByName(name)?.team || ''}</div>
-                </div>
-                <div className="mtb-counts">
-                  <div className="mtb-pct" style={{ color: kind === 'active' ? 'var(--green)' : 'var(--red)' }}>{ts.length}</div>
-                  <div className="mtb-sub">{kind === 'active' ? 'active' : 'quiet'}</div>
-                </div>
-              </div>
-              <div className="mtb-tasks">
+            // This card was a hand-copied duplicate of MemberTaskBox's markup. Both now
+            // share components/ui/member-card.tsx, so the content-visibility contract on
+            // the container has exactly one owner instead of two that could drift.
+            <MemberCard key={name}>
+              <MemberCardHeader
+                initials={initials}
+                avatarStyle={style}
+                name={name}
+                role={matchMemberByName(name)?.team || ''}
+                count={ts.length}
+                countColor={kind === 'active' ? 'var(--green)' : 'var(--red)'}
+                sub={kind === 'active' ? 'active' : 'quiet'}
+              />
+              <MemberCardBody>
                 {ts.map((t) => {
                   const proj = t.account || t.project || '';
                   const service = (t as Task & { service?: string }).service;
                   return (
-                    <div key={t.zohoTaskId} className="mtb-task" onClick={() => onOpen(t.zohoTaskId)}>
-                      <div className="mtb-task-main">
-                        <div className="mtb-task-name" title={t.name}>{t.name}</div>
-                        {proj && <div className="mtb-task-proj">{proj}{service ? ` · ${service}` : ''}</div>}
-                        <div style={{ display: 'flex', gap: 4, marginTop: 3, flexWrap: 'wrap' }}>
+                    <TaskLine key={t.zohoTaskId} onClick={() => onOpen(t.zohoTaskId)}>
+                      {/* Not TaskLineLabel: this label has a third row (the evidence
+                          chips) that no other caller has, so it stays local rather than
+                          bending the shared primitive to one view's shape. */}
+                      <div className="flex min-w-0 flex-1 flex-col gap-px">
+                        <div className="truncate text-[12px] font-medium text-[var(--text)]" title={t.name}>
+                          {t.name}
+                        </div>
+                        {proj && (
+                          <div className="truncate text-[10px] tracking-[0.1px] text-[var(--text3)]">
+                            {proj}{service ? ` · ${service}` : ''}
+                          </div>
+                        )}
+                        {/* Chip colours come per-chip from evidenceChips(), so colour
+                            stays inline and only the geometry becomes utilities. The
+                            `${col}55` border is that same colour at 33% alpha. */}
+                        <div className="mt-[3px] flex flex-wrap gap-1">
                           {evidenceChips(t, now).map(([lbl, col]) => (
-                            <span key={lbl} style={{
-                              fontSize: 9, color: col, border: `1px solid ${col}55`,
-                              padding: '1px 5px', borderRadius: 4, whiteSpace: 'nowrap',
-                            }}>{lbl}</span>
+                            <span
+                              key={lbl}
+                              className="whitespace-nowrap rounded px-[5px] py-px text-[9px]"
+                              style={{ color: col, border: `1px solid ${col}55` }}
+                            >
+                              {lbl}
+                            </span>
                           ))}
                         </div>
                       </div>
-                      <div className="mtb-task-meta">
+                      <TaskLineMeta>
                         {kind === 'stalled' && (
-                          <span style={{ fontSize: 10, color: 'var(--red)', fontWeight: 600 }}>
+                          <span className="text-[10px] font-semibold text-[var(--red)]">
                             {daysSinceTouch(t, now)}d quiet
                           </span>
                         )}
-                        <span className={`t-status ${statClass(String(t.status))}`} style={{ fontSize: 10, padding: '1px 5px' }}>
+                        <StatusChip cls={statClass(String(t.status))} className="px-[5px] py-px text-[10px]">
                           {statLabel(String(t.status))}
-                        </span>
-                        <span className="t-due" style={{ fontSize: 10 }}>{t.dueDate ? fmtDate(t.dueDate) : 'no date'}</span>
-                      </div>
-                    </div>
+                        </StatusChip>
+                        <DueDate className="text-[10px]">{t.dueDate ? fmtDate(t.dueDate) : 'no date'}</DueDate>
+                      </TaskLineMeta>
+                    </TaskLine>
                   );
                 })}
-              </div>
-            </div>
+              </MemberCardBody>
+            </MemberCard>
           );
         })}
-      </div>
+      </TeamGrid>
     </div>
   );
 }

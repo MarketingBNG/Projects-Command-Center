@@ -1,7 +1,8 @@
 'use client';
 
 // Replaces renderCurrentTab's if/else chain (index.html:4538) with conditional
-// render. Panels keep the .tab-panel/.active classes so the stylesheet is unchanged,
+// render. The .tab-panel/.active pair is gone: it only ever meant display:none until
+// active, this component always rendered it with `active`, and nothing else toggled it,
 // but only the active one is mounted — the old code rendered every panel's HTML on
 // every pass and hid the rest with display:none.
 
@@ -12,31 +13,34 @@ import ActivityView from './views/ActivityView';
 import Alerts from './views/Alerts';
 import Board from './views/Board';
 import Today from './views/Today';
+import MyWork from './views/MyWork';
 import Week from './views/Week';
 import { isOverdue, isToday, isTomorrow } from '@/lib/format';
-import type { ToastKind } from './Toast';
-import type { CurrentUser, Task } from '@/lib/types';
+import type { CurrentUser, Member, Task } from '@/lib/types';
 
 export default function TabPanels({
-  user, tracked, onOpen, onManageLeave, onStatusChange, onToast,
+  user, tracked, onOpen, onManageLeave, onReschedule, onQuickAdd,
 }: {
   user: CurrentUser;
   tracked: Task[];
   onOpen: (id: string) => void;
   onManageLeave: () => void;
-  onStatusChange: (task: Task, status: string) => void;
-  onToast: (msg: string, kind: ToastKind) => void;
+  /** partner/controller only — see Board. */
+  onReschedule?: (task: Task, targetIso: string) => void;
+  /** leaders only — see MemberTaskBox. */
+  onQuickAdd?: (member: Member) => void;
 }) {
   const { state } = useStore();
   const tab = state.activeTab;
 
-  if (tab === 'board')   return <Board user={user} tracked={tracked} />;
-  if (tab === 'today')   return <Today user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} />;
+  if (tab === 'mywork')  return <MyWork user={user} tracked={tracked} onOpen={onOpen} />;
+  if (tab === 'board')   return <Board user={user} tracked={tracked} onReschedule={onReschedule} />;
+  if (tab === 'today')   return <Today user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} onQuickAdd={onQuickAdd} />;
   if (tab === 'alerts')  return <Alerts user={user} tracked={tracked} onOpen={onOpen} />;
   if (tab === 'active')  return <ActivityView kind="active" tracked={tracked} onOpen={onOpen} />;
   if (tab === 'stalled') return <ActivityView kind="stalled" tracked={tracked} onOpen={onOpen} />;
   if (tab === 'week') {
-    return <Week user={user} tracked={tracked} onOpen={onOpen} onStatusChange={onStatusChange} onToast={onToast} />;
+    return <Week tracked={tracked} onOpen={onOpen} />;
   }
 
   // The flat list views: all / overdue / tomorrow / undated.
@@ -119,16 +123,19 @@ function ListView({
   const narrowed = sorted.length !== list.length;
 
   return (
-    <div className="tab-panel active">
-      <div className="sec-hdr">
-        <h2>{heading}</h2>
+    <div>
+      <div className="mb-3 flex items-center gap-2.5">
+        <h2 className="text-[15px] font-semibold text-[var(--text)]">{heading}</h2>
         {/* Both numbers when a filter is on. A single count next to a filtered list
             reads as the total and quietly understates the work. */}
-        <span className="cnt">{narrowed ? `${sorted.length} of ${list.length}` : sorted.length}</span>
+        <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
+          px-2 py-0.5 text-[11px] text-[var(--text3)]">
+          {narrowed ? `${sorted.length} of ${list.length}` : sorted.length}
+        </span>
       </div>
 
-      <div className="bd-bar">
-        <select className="bd-fbtn" value={status} onChange={(e) => setStatus(e.target.value)}>
+      <div className="mb-[14px] flex flex-wrap items-center gap-2">
+        <select className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)]" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Any status</option>
           <option value="open">Open</option>
           <option value="inprogress">In Progress</option>
@@ -136,7 +143,7 @@ function ListView({
           <option value="blocked">Blocked</option>
           <option value="done">Done</option>
         </select>
-        <select className="bd-fbtn" value={priority} onChange={(e) => setPriority(e.target.value)}>
+        <select className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)]" value={priority} onChange={(e) => setPriority(e.target.value)}>
           <option value="">Any priority</option>
           <option value="high">High</option>
           <option value="med">Medium</option>
@@ -144,12 +151,18 @@ function ListView({
           <option value="none">None</option>
         </select>
         {narrowed && (
-          <button className="bd-fbtn on" onClick={() => { setQ(''); setStatus(''); setPriority(''); }}>
+          <button className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)] border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)] text-[var(--accent)] hover:bg-[rgba(79,142,247,.15)] hover:text-[var(--accent)]" onClick={() => { setQ(''); setStatus(''); setPriority(''); }}>
             Clear
           </button>
         )}
+        {/* .bd-search is KEPT as a hook, not styling: Shortcuts.tsx resolves the '/'
+            shortcut with querySelector('#content .bd-search'), so renaming it away
+            silently kills search-on-slash. */}
         <input
-          className="bd-search" value={q} onChange={(e) => setQ(e.target.value)}
+          className="bd-search ml-auto min-w-[200px] rounded-[var(--radius)]
+            border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1.5
+            text-[12px] text-[var(--text)]"
+          value={q} onChange={(e) => setQ(e.target.value)}
           placeholder="Search task / client / person…"
         />
       </div>

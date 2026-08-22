@@ -3,23 +3,16 @@
 // Ports of openTaskModal (index.html:4246-4290) and the leave editor (:3218-3280).
 // The flag modal that used to live here is gone — see the note below.
 //
-// Both use the shared .overlay/.modal classes so the blur, the scale(.95)→scale(1)
-// transition and the backdrop are unchanged. `show` is a class, not a mount/unmount —
-// removing the element instead of toggling the class would skip the transition.
+// Both go through the shared Overlay, which is shadcn's Dialog dressed in the app's
+// own tokens. The backdrop blur and the card are unchanged; Escape-to-close, focus
+// trapping and scroll lock are new. See components/modals/Overlay.tsx.
 
 import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '../Toast';
+import Overlay from './Overlay';
+import { Field, ControlInput, TextField, TextAreaField, SelectField } from '@/components/ui/field';
+import { ActionButton, ModalActions } from '@/components/ui/action';
 import type { ProjectMetaRow } from '@/lib/types';
-
-function Overlay({ id, show, onClose, children, width }: {
-  id: string; show: boolean; onClose: () => void; children: React.ReactNode; width?: number;
-}) {
-  return (
-    <div className={`overlay${show ? ' show' : ''}`} id={id} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal" style={width ? { width } : undefined}>{children}</div>
-    </div>
-  );
-}
 
 // ── Flag for review: REMOVED ─────────────────────────────────────────────────
 // FlagModal lived here. Its only trigger was a button gated on isMember() in
@@ -42,11 +35,13 @@ export interface NewTask {
 const PICKER_LIMIT = 8;
 
 export function TaskModal({
-  show, projects, onClose, onSubmit,
+  show, projects, prefill, onClose, onSubmit,
 }: {
   show: boolean;
   /** /api/projects/meta, already in memory in AppShell. */
   projects: Record<string, ProjectMetaRow>;
+  /** Seed values when a leader opens this from a member's request (v27.69). */
+  prefill?: { name?: string; due?: string } | null;
   onClose: () => void;
   onSubmit: (t: NewTask) => Promise<void>;
 }) {
@@ -58,9 +53,16 @@ export function TaskModal({
   useEffect(() => {
     // new Date() in an effect, not in render — it would differ between passes.
     if (show) {
-      setForm({ name: '', due: new Date().toISOString().split('T')[0], priority: '', description: '' });
+      setForm({
+        name: prefill?.name || '',
+        due: prefill?.due || new Date().toISOString().split('T')[0],
+        priority: '', description: '',
+      });
       setProjQuery('');
     }
+    // `prefill` is read only at open time on purpose: re-seeding while the leader is
+    // typing would overwrite their edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show]);
 
   const set = (k: keyof NewTask, v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -101,22 +103,17 @@ export function TaskModal({
   };
 
   return (
-    <Overlay id="task-modal" show={show} onClose={onClose}>
-      <h3 id="task-modal-title">Create New Task</h3>
+    <Overlay id="task-modal" show={show} onClose={onClose} title="Create New Task">
       <div id="task-modal-body">
-        <div className="form-row">
-          <label>Task name</label>
-          <textarea rows={2} value={form.name} onChange={(e) => set('name', e.target.value)}
-            placeholder="Describe the task…" />
-        </div>
+        <TextAreaField label="Task name" rows={2} value={form.name}
+          onChange={(e) => set('name', e.target.value)} placeholder="Describe the task…" />
 
         {/* ── Project ──────────────────────────────────────────────────────────
             Search-first, not a <select>: the portal holds ~4,672 projects and a
             dropdown of that length is unusable. Nothing is pre-selected and nothing
             is guessed — putting a task in the wrong client's project is worse than
             asking. */}
-        <div className="form-row">
-          <label>Project {chosen ? '' : <span style={{ color: 'var(--red)' }}>*</span>}</label>
+        <Field label={<>Project {chosen ? '' : <span className="text-[var(--red)]">*</span>}</>}>
           {chosen ? (
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
@@ -130,12 +127,12 @@ export function TaskModal({
                   {chosen.c || 'no client on record'}{chosen.a ? ' · archived' : ''}
                 </div>
               </div>
-              <button className="btn" style={{ padding: '3px 9px', fontSize: 11 }}
-                onClick={() => { set('projectId', ''); setProjQuery(''); }}>Change</button>
+              <ActionButton className="px-[9px] py-[3px] text-[11px]"
+                onClick={() => { set('projectId', ''); setProjQuery(''); }}>Change</ActionButton>
             </div>
           ) : (
             <>
-              <input
+              <ControlInput
                 type="text" value={projQuery} onChange={(e) => setProjQuery(e.target.value)}
                 placeholder="Search by client or project name…"
               />
@@ -182,38 +179,31 @@ export function TaskModal({
               )}
             </>
           )}
-        </div>
+        </Field>
 
-        <div className="form-row">
-          <label>Due date</label>
-          <input type="date" value={form.due} onChange={(e) => set('due', e.target.value)} />
-        </div>
-        <div className="form-row">
-          <label>Priority</label>
-          <select value={form.priority} onChange={(e) => set('priority', e.target.value)}>
-            <option value="">None</option>
-            <option value="High">High</option>
-            <option value="Medium">Medium</option>
-            <option value="Low">Low</option>
-          </select>
-        </div>
-        <div className="form-row">
-          <label>Description</label>
-          <textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)}
-            placeholder="Optional context…" />
-        </div>
+        <TextField label="Due date" type="date" value={form.due}
+          onChange={(e) => set('due', e.target.value)} />
+        <SelectField label="Priority" value={form.priority}
+          onChange={(e) => set('priority', e.target.value)}>
+          <option value="">None</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </SelectField>
+        <TextAreaField label="Description" rows={2} value={form.description}
+          onChange={(e) => set('description', e.target.value)} placeholder="Optional context…" />
         <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
           The task is created unassigned. Reassignment is disabled dashboard-wide
           (it would strip the other owners off a co-owned task), so pick the owner in
           Zoho Projects.
         </div>
       </div>
-      <div className="modal-actions">
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy} onClick={submit}>
+      <ModalActions>
+        <ActionButton onClick={onClose}>Cancel</ActionButton>
+        <ActionButton look="primary" disabled={busy} onClick={submit}>
           {busy ? 'Saving…' : 'Create Task'}
-        </button>
-      </div>
+        </ActionButton>
+      </ModalActions>
     </Overlay>
   );
 }
@@ -264,8 +254,7 @@ export function LeaveModal({ show, onClose }: { show: boolean; onClose: () => vo
   };
 
   return (
-    <Overlay id="leave-modal" show={show} onClose={onClose} width={560}>
-      <h3>🌴 Leave list</h3>
+    <Overlay id="leave-modal" show={show} onClose={onClose} width={560} title="🌴 Leave list">
       <div style={{ fontSize: 12, color: 'var(--text3)', lineHeight: 1.6, marginBottom: 12 }}>
         Anyone whose dates overlap the check window is excused — they won&apos;t be named for
         &ldquo;no time logged&rdquo;. One person per line:<br />
@@ -283,10 +272,12 @@ export function LeaveModal({ show, onClose }: { show: boolean; onClose: () => vo
         }}
       />
       <div id="leave-msg" style={{ fontSize: 12, color: 'var(--yellow)', minHeight: 18, margin: '8px 0' }}>{msg}</div>
-      <div className="modal-actions">
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save leave list'}</button>
-      </div>
+      <ModalActions>
+        <ActionButton onClick={onClose}>Cancel</ActionButton>
+        <ActionButton look="primary" disabled={busy} onClick={save}>
+          {busy ? 'Saving…' : 'Save leave list'}
+        </ActionButton>
+      </ModalActions>
     </Overlay>
   );
 }

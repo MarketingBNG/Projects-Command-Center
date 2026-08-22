@@ -17,10 +17,33 @@
 // says ship the board read-only and look at the layout for a day first.
 
 import { useStore } from '@/lib/store';
-import { initials2, matchMemberByName, teamColor, visibleBoardMembers } from '@/lib/roles';
+
+import { useState } from 'react';
+import { initials2, taskOwnerMembers, teamColor, visibleBoardMembers } from '@/lib/roles';
+import { boardColTargetIso, RESCHEDULE_COLUMNS } from '@/lib/reschedule';
 import { BOARD_COLS, boardColumnFor, boardMemberNote, boardWorkingSet } from '@/lib/tasks';
 import { parseDate } from '@/lib/format';
 import type { CurrentUser, Task } from '@/lib/types';
+
+// .bd-chip.ov/.td/.tm/.wk/.ur/.up/.un — the 3px left edge that says WHY a task is in
+// this cell. c.cls comes from BOARD_COLS, so this stays a lookup keyed on the same
+// values rather than a second place deciding what "overdue" looks like.
+const CHIP_EDGE: Record<string, string> = {
+  ov: 'border-l-[var(--red)]',
+  td: 'border-l-[var(--accent)]',
+  tm: 'border-l-[var(--cyan)]',
+  wk: 'border-l-[var(--purple)]',
+  ur: 'border-l-[var(--red)]',
+  up: 'border-l-[var(--text3)]',
+  un: 'border-l-[var(--yellow)]',
+};
+
+// .bd-fbtn / .bd-fbtn.on — same filter-button look as TabPanels uses.
+const FBTN = 'cursor-pointer rounded-[var(--radius)] border border-[var(--border)] '
+  + 'bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] '
+  + 'transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] '
+  + '[&>option]:bg-[var(--bg2)]';
+const FBTN_ON = 'border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)] text-[var(--accent)]';
 
 const FILTERS: [string, string][] = [
   ['focus', 'Focus'], ['active', 'Active now'], ['overdue', 'Overdue'],
@@ -29,7 +52,18 @@ const FILTERS: [string, string][] = [
 
 const TOP_N = 5;
 
-export default function Board({ user, tracked }: { user: CurrentUser; tracked: Task[] }) {
+export default function Board({
+  user, tracked, onReschedule,
+}: {
+  user: CurrentUser;
+  tracked: Task[];
+  /** Supplied only for partner/controller (v27.49). Absent = no drag at all, so the
+   *  affordance matches the permission. */
+  onReschedule?: (task: Task, targetIso: string) => void;
+}) {
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dropCell, setDropCell] = useState<string | null>(null);
+  const mayReschedule = !!onReschedule;
   const { state, dispatch } = useStore();
   const now = Date.now();
 
@@ -46,10 +80,13 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
   // task -> member name, then member -> column -> [tasks]
   const cells: Record<string, Record<string, Task[]>> = {};
   for (const t of set) {
-    const m = matchMemberByName(t.ownerName);
-    if (!m) continue;
     const col = boardColumnFor(t, now);
-    ((cells[m.name] ||= {})[col] ||= []).push(t);
+    // One chip per OWNER, not per task: a co-owned task is real work for each of them,
+    // and showing it against only the first owner is what hid 44% of this portal's
+    // tasks from the people doing them.
+    for (const m of taskOwnerMembers(t)) {
+      ((cells[m.name] ||= {})[col] ||= []).push(t);
+    }
   }
 
   const byTeam = visibleBoardMembers(user);
@@ -62,27 +99,32 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
   }
 
   return (
-    <div className="tab-panel active">
-      <div className="bd-bar">
+    <div>
+      <div className="mb-[14px] flex flex-wrap items-center gap-2">
         {FILTERS.map(([k, l]) => (
           <button
             key={k}
-            className={`bd-fbtn${state.boardFilter === k ? ' on' : ''}`}
+            className={`${FBTN} ${state.boardFilter === k ? FBTN_ON : ''}`}
             onClick={() => dispatch({ type: 'boardFilter', filter: k })}
           >{l}</button>
         ))}
         <input
-          className="bd-search"
+          // .bd-search stays in the class list as a HOOK — Shortcuts.tsx resolves the
+          // '/' shortcut with querySelector('#content .bd-search'). Its styling is now
+          // here, so the CSS rule could be deleted.
+          className="bd-search ml-auto min-w-[200px] rounded-[var(--radius)]
+            border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1.5
+            text-[12px] text-[var(--text)]"
           placeholder="Search client / task…"
           value={state.boardSearch}
           onChange={(e) => dispatch({ type: 'boardSearch', q: e.target.value })}
         />
       </div>
 
-      <div style={{ fontSize: 12, color: 'var(--text2)', marginBottom: 10 }}>
-        <b style={{ color: 'var(--text)' }}>{shown}</b> open task{shown !== 1 ? 's' : ''} across{' '}
-        <b style={{ color: 'var(--text)' }}>{people}</b> {people !== 1 ? 'people' : 'person'}
-        {' · '}<span style={{ color: 'var(--text3)' }}>
+      <div className="mb-2.5 text-[12px] text-[var(--text2)] [&_b]:text-[var(--text)]">
+        <b>{shown}</b> open task{shown !== 1 ? 's' : ''} across{' '}
+        <b>{people}</b> {people !== 1 ? 'people' : 'person'}
+        {' · '}<span className="text-[var(--text3)]">
           {state.boardFilter} view{q ? ` · "${state.boardSearch}"` : ''}
         </span>
       </div>
@@ -90,32 +132,41 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
       <div className="bd-scroll"><div className="bd-grid">
         {/* Sticky header — must remain a direct sibling of the .bd-row rows below. */}
         <div className="bd-row bd-head">
-          <div className="bd-who" style={{ borderRight: '1px solid var(--border)' }}>
-            <span className="bd-nm" style={{ color: 'var(--text3)' }}>Person</span>
+          <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
+            <span className="truncate text-[12px] font-semibold text-[var(--text3)]">Person</span>
           </div>
           {BOARD_COLS.map((c, i) => (
-            <div key={c.k} className={`bd-ch${i === 0 ? ' first' : ''}`}>{c.label}</div>
+            // .bd-ch / .bd-ch.first — the column headings. `first` only removed the
+            // left divider so the row does not open with a stray rule.
+            <div
+              key={c.k}
+              className={`px-1.5 py-2 text-center text-[10px] font-extrabold uppercase
+                tracking-[0.04em] text-[var(--text3)] ${
+                i === 0 ? '' : 'border-l border-[var(--border)]'}`}
+            >
+              {c.label}
+            </div>
           ))}
         </div>
 
         {Object.keys(byTeam).flatMap((team) => [
-          <div key={`team-${team}`} className="bd-team">{team}</div>,
+          <div key={`team-${team}`} className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text3)]">{team}</div>,
           ...byTeam[team].map((m) => {
             const mine = cells[m.name] || {};
             const note = boardMemberNote(m);
             const who = (
-              <div className="bd-who">
-                <div className="bd-av" style={{ background: teamColor(m.team) }}>
+              <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
+                <div className="flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white" style={{ background: teamColor(m.team) }}>
                   {m.initials || initials2(m.name)}
                 </div>
-                <span className="bd-nm" title={m.name}>{m.name}</span>
+                <span className="truncate text-[12px] font-semibold text-[var(--text)]" title={m.name}>{m.name}</span>
               </div>
             );
 
             // An unexplained empty lane reads as "nothing on", when the truth may be
             // "we cannot see this person's work at all".
             if (note) {
-              return <div key={m.name} className="bd-row">{who}<div className="bd-nouser">{note}</div></div>;
+              return <div key={m.name} className="bd-row">{who}<div className="col-[2/-1] self-center px-3 py-1.5 text-[11px] italic text-[var(--text3)]">{note}</div></div>;
             }
 
             return (
@@ -130,25 +181,67 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
                     return (a.name || '').localeCompare(b.name || '');
                   });
                   if (!list.length) {
-                    return <div key={c.k} className="bd-cell"><div className="bd-empty">·</div></div>;
+                    return (
+                      <div key={c.k} className="min-w-0 min-h-11 border-l border-[var(--border)] p-[5px]">
+                        <div className="pt-2 text-center text-[11px] text-[var(--text3)] opacity-40">·</div>
+                      </div>
+                    );
                   }
                   const key = `${m.name}|${c.k}`;
                   const expanded = state.boardExpanded.has(key);
                   const top = expanded ? list : list.slice(0, TOP_N);
+                  // Only day columns are drop targets: Overdue / Urgent / Upcoming /
+                  // No-Date are RANGES, and there is no single date a drop on them
+                  // could mean (v27.49).
+                  const cellId = `${m.name}|${c.k}`;
+                  const droppable = mayReschedule && RESCHEDULE_COLUMNS.includes(c.k);
                   return (
-                    <div key={c.k} className="bd-cell">
-                      <div className="bd-cnt">{list.length}</div>
+                    <div
+                      key={c.k}
+                      // The drop-target ring, was .bd-drop. OUTLINE with a negative
+                      // offset rather than a border: an outline is drawn outside the
+                      // layout box and costs no space, so the 8-column grid does not
+                      // reflow while a chip is being dragged over it.
+                      className={`min-h-11 min-w-0 border-l border-[var(--border)] p-[5px] ${
+                        droppable && dropCell === cellId
+                          ? 'rounded-md bg-[rgba(79,142,247,.07)] outline outline-2 outline-offset-[-2px] outline-dashed outline-[var(--accent)]'
+                          : ''}`}
+                      onDragOver={droppable ? (e) => { if (dragTaskId) { e.preventDefault(); setDropCell(cellId); } } : undefined}
+                      onDragLeave={droppable ? () => setDropCell((v) => (v === cellId ? null : v)) : undefined}
+                      onDrop={droppable ? (e) => {
+                        e.preventDefault();
+                        const id = dragTaskId;
+                        setDragTaskId(null); setDropCell(null);
+                        const iso = boardColTargetIso(c.k);
+                        const t = id ? tracked.find((x) => x.zohoTaskId === id) : null;
+                        if (t && iso) onReschedule!(t, iso);
+                      } : undefined}
+                    >
+                      <div className="mb-[3px] text-[10px] font-extrabold text-[var(--text3)]">{list.length}</div>
                       {top.map((t) => {
                         const client = t.account || t.project || '(no client)';
                         const tip = `${client} · ${t.project || ''} · ${t.name} · due ${t.dueDate || '—'} · ${t.zohoStatus || t.status} · ${t.priority || 'no priority'}`;
                         return (
-                          <div key={t.zohoTaskId} className={`bd-chip ${c.cls}`} title={tip}>
+                          <div
+                            key={t.zohoTaskId}
+                            className={`mb-[3px] block truncate rounded-md border-l-[3px]
+                              bg-[var(--bg3)] px-1.5 py-[3px] text-[11px] leading-[1.25]
+                              [&>b]:font-bold [&>b]:text-[var(--text)] [&>span]:text-[var(--text3)]
+                              ${CHIP_EDGE[c.cls] ?? 'border-l-[var(--text3)]'}`}
+                            title={tip}
+                            draggable={mayReschedule}
+                            onDragStart={mayReschedule ? (e) => {
+                              setDragTaskId(t.zohoTaskId);
+                              try { e.dataTransfer.effectAllowed = 'move'; } catch { /* Safari */ }
+                            } : undefined}
+                            onDragEnd={mayReschedule ? () => { setDragTaskId(null); setDropCell(null); } : undefined}
+                          >
                             <b>{client}</b> <span>{t.name}</span>
                           </div>
                         );
                       })}
                       {list.length > TOP_N && (
-                        <div className="bd-more" onClick={() => dispatch({ type: 'toggleBoardCell', key })}>
+                        <div className="cursor-pointer px-1 py-0.5 text-[10px] font-bold text-[var(--accent)]" onClick={() => dispatch({ type: 'toggleBoardCell', key })}>
                           {expanded ? '▲ less' : `+${list.length - TOP_N} more`}
                         </div>
                       )}
@@ -160,7 +253,7 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
           }),
         ])}
 
-        <div className="bd-note">
+        <div className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--text3)]">
           Read-only — a mirror of Zoho Projects, not a second place to update work.
           Columns come from each task&apos;s Zoho <b>due date</b> (there is no separate plan yet);
           {' '}<b>Urgent</b> holds High-priority work with no near date. One person can own a task
@@ -175,3 +268,18 @@ export default function Board({ user, tracked }: { user: CurrentUser; tracked: T
     </div>
   );
 }
+
+// ── WHY .bd-scroll / .bd-grid / .bd-row / .bd-row.bd-head ARE STILL CSS ─────────────
+// These four are not leftovers. globals.css documents, at length, that:
+//   * .bd-row carries content-visibility:auto + contain-intrinsic-size — the app's
+//     zero-JS virtualisation, chosen over JS windowing so rows stay in the DOM, the
+//     accessibility tree, tab order and Ctrl+F.
+//   * .bd-scroll must stay UNCONTAINED because it hosts the sticky header.
+//   * .bd-row.bd-head is position:sticky INSIDE that scroller, with its own
+//     contain-intrinsic-size so the header does not collapse when scrolled away.
+//   * No element may be inserted between .bd-scroll and .bd-row, and .bd-row must not
+//     be nested inside another contained element.
+// That is a four-way structural contract, not styling. Splitting it across a component
+// and a stylesheet is how it gets broken silently — a sticky header that only sticks
+// within its own row, or scroll jank nobody attributes to a refactor. It stays in one
+// place, next to the reasoning that explains it.

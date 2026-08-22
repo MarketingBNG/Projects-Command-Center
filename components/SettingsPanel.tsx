@@ -13,6 +13,9 @@
 //   * The 🔑 service-token reconnect — the refresh token is server-side only now.
 
 import { signOut } from 'next-auth/react';
+import { cn } from '@/lib/utils';
+import { ActionButton } from '@/components/ui/action';
+import { Avatar } from '@/components/ui/layout';
 import { useEffect, useState } from 'react';
 import { avatarProps } from '@/lib/format';
 import { ALL_MEMBERS, getDisplayLabel, isFullAccess } from '@/lib/roles';
@@ -42,13 +45,25 @@ export default function SettingsPanel({
   };
 
   return (
-    <div id="settings-panel" className={open ? 'open' : ''}>
-      <div className="set-hdr">
-        <h3 id="set-hdr-title">{getDisplayLabel(user.role, user.name, 'settingsTitle') || 'Settings'}</h3>
-        <div className="dp-close" onClick={onClose}>✕</div>
+    // z-[100] is load-bearing and must stay below the modals: components/modals/
+    // Overlay.tsx pins dialogs at z-[200] precisely so they open in FRONT of this
+    // drawer. Raising it here would put the drawer over every modal.
+    // The slide is a transform toggle, not a mount — closing unmounts nothing, so the
+    // 250ms transition still plays on the way out.
+    <div
+      id="settings-panel"
+      className={`fixed inset-y-0 right-0 z-[100] flex w-[360px] flex-col
+        border-l border-[var(--border)] bg-[var(--bg2)] shadow-[var(--shadow2)]
+        transition-transform duration-[250ms] ${open ? 'translate-x-0' : 'translate-x-full'}`}
+    >
+      <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-5 py-4">
+        <h3 id="set-hdr-title" className="flex-1 text-[15px] font-semibold">
+          {getDisplayLabel(user.role, user.name, 'settingsTitle') || 'Settings'}
+        </h3>
+        <CloseX onClick={onClose} />
       </div>
 
-      <div className="set-body" id="settings-body">
+      <div className="flex-1 overflow-y-auto px-[18px] py-[14px]" id="settings-body">
         {/* "Show Completed Tasks" lived here and is gone. It wrote `showDone` to
             localStorage and no view ever read it — a switch that flipped, persisted,
             and changed nothing.
@@ -62,57 +77,58 @@ export default function SettingsPanel({
             inflated every count in the app by about a quarter. If "what did we actually
             finish?" is wanted, it belongs as its own view over the swept `closed` flag,
             not as a flag that contaminates the open-work numbers. */}
-        <div className="set-sec">
-          <h4>Display</h4>
-          <div className="set-row">
-            <div><div className="set-label">EOD Reminder (6 PM)</div></div>
-            <div className={`toggle ${cfg.eod !== false ? 'on' : ''}`} id="tog-eod" onClick={() => set('eod', cfg.eod === false)} />
-          </div>
+        <div className="mb-[22px]">
+          <SetH4>Display</SetH4>
+          <SetRow>
+            <div><div className="flex-1 text-[13px] text-[var(--text)]">EOD Reminder (6 PM)</div></div>
+            <Toggle on={cfg.eod !== false} id="tog-eod" onClick={() => set('eod', cfg.eod === false)} />
+          </SetRow>
         </div>
 
-        <div className="sep" />
+        <div className="my-2.5 h-px bg-[var(--border)]" />
 
-        <div className="set-sec">
-          <h4>Auto-Refresh</h4>
-          <div className="set-row">
-            <div><div className="set-label">Refresh interval</div></div>
+        <div className="mb-[22px]">
+          <SetH4>Auto-Refresh</SetH4>
+          <SetRow>
+            <div><div className="flex-1 text-[13px] text-[var(--text)]">Refresh interval</div></div>
             <select
               value={pollMinutes}
               onChange={(e) => set('pollMinutes', Number(e.target.value))}
-              style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '4px 8px', color: 'var(--text)', fontSize: 12 }}
+              className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)]
+                px-2 py-1 text-[12px] text-[var(--text)] [&>option]:bg-[var(--bg3)]" 
             >
               <option value={5}>5 min</option>
               <option value={15}>15 min (recommended)</option>
               <option value={30}>30 min</option>
             </select>
-          </div>
+          </SetRow>
           <div style={{ fontSize: 10, color: 'var(--text3)', marginTop: 4 }}>
             Zoho API limit: 100 calls/2 min. The server cache is 14 min, so anything
             faster than that just re-reads the same cached response.
           </div>
-          <div className="set-row" style={{ marginTop: 8 }}>
-            <div><div className="set-label" style={{ color: 'var(--text2)', fontSize: 11 }}>Force refresh now</div></div>
-            <button
-              className="btn" style={{ fontSize: 11, padding: '3px 10px' }}
+          <SetRow className="mt-2">
+            <div><div className="flex-1 text-[11px] text-[var(--text2)]">Force refresh now</div></div>
+            <ActionButton
+              className="px-2.5 py-[3px] text-[11px]"
               onClick={() => {
                 ['task_cache', 'task_cache_version'].forEach((k) => localStorage.removeItem(k));
                 onRefresh();
                 onClose();
               }}
-            >↻ Refresh</button>
-          </div>
+            >↻ Refresh</ActionButton>
+          </SetRow>
         </div>
 
-        <div className="sep" />
+        <div className="my-2.5 h-px bg-[var(--border)]" />
 
-        <div className="set-sec">
-          <h4>Team Configuration</h4>
+        <div className="mb-[22px]">
+          <SetH4>Team Configuration</SetH4>
           <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.6 }}>
             {ALL_MEMBERS.map((m) => {
               const { initials, style } = avatarProps(m.name, 20);
               return (
                 <div key={m.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}>
-                  <div className="avatar" style={style}>{initials}</div>
+                  <Avatar initials={initials} style={style} />
                   <span>{m.name}</span>
                   <span style={{ fontSize: 10, color: 'var(--text3)', marginLeft: 'auto' }}>{m.role} · {m.team || ''}</span>
                 </div>
@@ -126,25 +142,90 @@ export default function SettingsPanel({
           </div>
         </div>
 
-        <div className="sep" />
+        <div className="my-2.5 h-px bg-[var(--border)]" />
 
-        <div className="set-sec">
-          <h4>Diagnostics</h4>
-          <div className="set-row">
-            <div><div className="set-label" style={{ fontSize: 11 }}>Task cache version</div></div>
+        <div className="mb-[22px]">
+          <SetH4>Diagnostics</SetH4>
+          <SetRow>
+            <div><div className="flex-1 text-[11px] text-[var(--text)]">Task cache version</div></div>
             <div style={{ fontSize: 12, color: 'var(--text2)', fontFamily: 'var(--mono)' }}>{TASK_CACHE_VERSION}</div>
-          </div>
-          <a className="btn" href="/api/health" target="_blank" rel="noopener noreferrer" style={{ width: '100%', marginTop: 10, justifyContent: 'center' }}>
-            🩺 Open health check
-          </a>
+          </SetRow>
+          {/* asChild keeps this an <a> — it must stay a real link so "open in new tab"
+              and middle-click work; a button with an onClick would break both. */}
+          <ActionButton asChild className="mt-2.5 w-full justify-center">
+            <a href="/api/health" target="_blank" rel="noopener noreferrer">🩺 Open health check</a>
+          </ActionButton>
         </div>
 
-        <div className="sep" />
+        <div className="my-2.5 h-px bg-[var(--border)]" />
 
-        <button className="btn danger" style={{ width: '100%' }} onClick={clearData}>
+        <ActionButton look="danger" className="w-full" onClick={clearData}>
           Clear Local Data &amp; Sign Out
-        </button>
+        </ActionButton>
       </div>
+    </div>
+  );
+}
+
+// ── Local primitives for this panel ──────────────────────────────────────────
+// These were .set-row / .set-sec h4 / .toggle / .dp-close. They stay local rather than
+// moving to components/ui/layout.tsx because only this drawer and the detail flyout use
+// them, and a shared module should hold things that are actually shared.
+
+/** .set-sec h4 — the small uppercase section heading. */
+function SetH4({ children }: { children: React.ReactNode }) {
+  return (
+    <h4 className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text3)]">
+      {children}
+    </h4>
+  );
+}
+
+/** .set-row — a label/control pair on a hairline. Last row in a section has none. */
+function SetRow({ className, children }: { className?: string; children: React.ReactNode }) {
+  return (
+    <div className={cn(
+      'flex items-center gap-2.5 border-b border-[var(--border)] py-2 last:border-b-0',
+      className,
+    )}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * .toggle — the 36x19 switch.
+ *
+ * The knob was a ::after pseudo-element sliding from left:2px to left:19px, which ports
+ * directly to after:* utilities. Keeping it a pseudo-element rather than a real span
+ * matters: this element is clickable, and an extra child would become a click target
+ * that swallows the toggle's own handler on its edges.
+ */
+function Toggle({ on, id, onClick }: { on: boolean; id?: string; onClick: () => void }) {
+  return (
+    <div
+      id={id}
+      onClick={onClick}
+      className={cn(
+        'relative h-[19px] w-9 shrink-0 cursor-pointer rounded-[10px] border transition-all duration-200',
+        "after:absolute after:top-0.5 after:size-[13px] after:rounded-full after:bg-white after:transition-all after:duration-200 after:content-['']",
+        on
+          ? 'border-[var(--accent2)] bg-[var(--accent)] after:left-[19px]'
+          : 'border-[var(--border2)] bg-[var(--bg4)] after:left-0.5',
+      )}
+    />
+  );
+}
+
+/** .dp-close — the ✕ in a panel header. Shared with DetailPanel's header. */
+export function CloseX({ onClick }: { onClick: () => void }) {
+  return (
+    <div
+      onClick={onClick}
+      className="shrink-0 cursor-pointer text-[20px] text-[var(--text3)]
+        transition-colors duration-150 hover:text-[var(--text)]"
+    >
+      ✕
     </div>
   );
 }

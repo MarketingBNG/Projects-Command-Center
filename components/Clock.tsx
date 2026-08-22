@@ -22,5 +22,11 @@ export default function Clock() {
     return () => clearInterval(id);
   }, []);
 
-  return <span id="clock">{now}</span>;
+  // The ID is kept for tools/visual/shoot.mjs, which masks '#clock' so a per-second
+  // value does not make every screenshot differ from every other one.
+  return (
+    <span id="clock" className="font-[var(--mono)] text-[12px] tracking-[0.06em] text-[var(--text2)]">
+      {now}
+    </span>
+  );
 }

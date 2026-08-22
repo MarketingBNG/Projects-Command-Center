@@ -87,30 +87,12 @@ export const authOptions: NextAuthOptions = {
   },
 };
 
-// ═══════════════════════════════════════════════════════════
-// TEMPORARY — SIGN-IN BYPASS (local preview only)
-//
-// Set NEXT_PUBLIC_AUTH_BYPASS=1 in .env.local to skip the Google sign-in screen and
-// load the dashboard as the partner account. One variable covers both sides: the
-// client uses it to skip <LoginScreen>, the API routes use it via getSession() below
-// to skip the server-side session guard.
-//
-// UNSET THIS BEFORE DEPLOYING. With it on, every API route is open to anonymous
-// callers with partner-level write access.
-// ═══════════════════════════════════════════════════════════
-export const AUTH_BYPASS = process.env.NEXT_PUBLIC_AUTH_BYPASS === '1';
+// There is no sign-in bypass, in any environment. Google SSO plus the roster check is
+// the only way in, so nothing here can hand out an identity that did not come from a
+// real session. README says the same: "no shared password and no local bypass".
 
-export const BYPASS_USER: CurrentUser = {
-  email: 'akshay@usaindiacfo.com',
-  name: 'Akshay Nahar',
-  role: 'partner',
-  team: '',
-  can_see: [],
-};
-
-/** getServerSession, except it hands back the bypass identity when AUTH_BYPASS is on. */
+/** The session, or null. The single source of identity for every API route. */
 export async function getSession() {
-  if (AUTH_BYPASS) return { user: BYPASS_USER } as { user: CurrentUser };
   const { getServerSession } = await import('next-auth');
   return (await getServerSession(authOptions)) as { user: CurrentUser } | null;
 }

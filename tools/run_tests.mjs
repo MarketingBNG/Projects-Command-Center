@@ -13,6 +13,10 @@ const SUITES = [
   'test_board.mjs',
   'test_timelog_alert.mjs',
   'test_zoho_date.mjs',
+  'test_freshness.mjs',
+  'test_sort.mjs',
+  'test_capacity.mjs',
+  'test_reschedule.mjs',
   'test_server.mjs',
 ];
 

@@ -2,18 +2,30 @@
 
 // Port of renderWeek / renderWeekKanban / renderWeekDayView (index.html:3434-3532).
 //
-// The kanban keeps HTML5 drag-and-drop for status changes. Note the original comment
-// at :2718 — the menu-based reassign was chosen over drag precisely because drag does
-// not work on touch and is not keyboard accessible. That reasoning applies to STATUS
-// too, so the day view is the accessible path to the same tasks and the drag hint is
-// stated rather than assumed.
+// The kanban is a GROUPED-BY-STATUS view, and read-only (v27.72).
+//
+// It used to accept a drag and toast "Status updated". It never updated anything.
+// Zoho's `custom_status` takes the status ID — verified live: a task's status is
+// {id:'283967000000584849', name:'Completed'} — and the write sent the NAME, which Zoho
+// accepts and ignores. So the card moved, the toast said success, and the next refresh
+// silently put it back. A write that reports success without writing is worse than no
+// write at all, because nobody goes to check.
+//
+// Restoring the drag needs a status name→id map, which no endpoint on this portal
+// appears to expose (the customstatus paths all 400). The IDs do arrive on every task
+// in the sweep, so the practical route is to store the status id alongside the name and
+// map within a project — a change to the swept shape, hence a follow-up, not a patch.
+//
+// Note the original comment at :2718: the menu-based reassign was chosen over drag
+// because drag does not work on touch and is not keyboard accessible. That applied to
+// status too, so the day view was always the accessible path to the same tasks.
 
-import { useState } from 'react';
 import { TaskRow } from '../TaskTable';
+import { CountPill, Spacer, Avatar } from '@/components/ui/layout';
+import { ActionButton } from '@/components/ui/action';
 import { useStore } from '@/lib/store';
 import { avatarProps, parseDate, progColor, todayDate } from '@/lib/format';
-import type { CurrentUser, Task } from '@/lib/types';
-import { canWrite } from '@/lib/roles';
+import type { Task } from '@/lib/types';
 
 const COLS = [
   { key: 'open',       label: 'Open',        color: 'var(--accent)' },
@@ -23,40 +35,37 @@ const COLS = [
 ];
 
 export default function Week({
-  user, tracked, onOpen, onStatusChange, onToast,
+  tracked, onOpen,
 }: {
-  user: CurrentUser;
   tracked: Task[];
   onOpen: (id: string) => void;
-  onStatusChange: (task: Task, status: string) => void;
-  onToast: (msg: string, kind: 'success' | 'error' | 'warn') => void;
 }) {
   const { state, dispatch } = useStore();
   const tasks = tracked.filter((t) => isThisWeekish(t));
 
   return (
-    <div className="tab-panel active">
-      <div className="sec-hdr">
-        <h2>This Week</h2>
-        <span className="cnt">{tasks.length}</span>
-        <span className="sp" />
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            className={`btn${state.weekViewMode === 'kanban' ? ' primary' : ''}`}
-            style={{ padding: '4px 10px', fontSize: 11 }}
+    <div>
+      <div className="mb-3 flex items-center gap-2.5">
+        <h2 className="text-[15px] font-semibold text-[var(--text)]">This Week</h2>
+        <CountPill>{tasks.length}</CountPill>
+        <Spacer />
+        <div className="flex gap-1">
+          <ActionButton
+            look={state.weekViewMode === 'kanban' ? 'primary' : 'default'}
+            className="px-2.5 py-1 text-[11px]"
             onClick={() => dispatch({ type: 'weekView', mode: 'kanban' })}
-          >Kanban</button>
-          <button
-            className={`btn${state.weekViewMode === 'day' ? ' primary' : ''}`}
-            style={{ padding: '4px 10px', fontSize: 11 }}
+          >Kanban</ActionButton>
+          <ActionButton
+            look={state.weekViewMode === 'day' ? 'primary' : 'default'}
+            className="px-2.5 py-1 text-[11px]"
             onClick={() => dispatch({ type: 'weekView', mode: 'day' })}
-          >Day View</button>
+          >Day View</ActionButton>
         </div>
       </div>
 
       {state.weekViewMode === 'day'
         ? <DayView tasks={tasks} onOpen={onOpen} />
-        : <Kanban user={user} tasks={tasks} onOpen={onOpen} onStatusChange={onStatusChange} onToast={onToast} />}
+        : <Kanban tasks={tasks} onOpen={onOpen} />}
     </div>
   );
 }
@@ -73,86 +82,79 @@ function isThisWeekish(t: Task): boolean {
 }
 
 function Kanban({
-  user, tasks, onOpen, onStatusChange, onToast,
+  tasks, onOpen,
 }: {
-  user: CurrentUser;
   tasks: Task[];
   onOpen: (id: string) => void;
-  onStatusChange: (task: Task, status: string) => void;
-  onToast: (msg: string, kind: 'success' | 'error' | 'warn') => void;
 }) {
-  const [dragged, setDragged] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  // Members are read-only. Decided once here so the affordance and the handler cannot
-  // disagree: an undraggable card and a drop that refuses are the same fact.
-  const mayDrag = canWrite(user.role);
-
-  const handleDrop = (status: string) => {
-    setOver(null);
-    if (!dragged) return;
-    const task = tasks.find((t) => t.zohoTaskId === dragged);
-    setDragged(null);
-    if (!task) return;
-    // Checked here AND on the server (the proxy's role write-guard). A UI-only check
-    // is advisory; a stale tab or a direct call would bypass it.
-    // Members are read-only (lib/roles.ts WRITE_ROLES). Checked here AND on the server;
-    // a UI-only check is advisory, but saying so beats a silent no-op on drop.
-    if (!canWrite(user.role)) {
-      onToast('Read-only — update this task in Zoho Projects', 'error');
-      return;
-    }
-    if (task.status === status) return;
-    onStatusChange(task, status);
-  };
 
   return (
     <>
       <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 8 }}>
-        {mayDrag
-          ? 'Drag cards to update status — or use Day View, which reaches the same tasks without dragging.'
-          : 'Read-only view of your week. Update a task in Zoho Projects; open one here for its details.'}
+        Your week grouped by status. Change a status in Zoho Projects; open a card here for its details.
       </div>
-      <div className="kanban-grid">
+      <div className="grid grid-cols-4 items-start gap-3">
         {COLS.map((col) => {
           const colTasks = tasks.filter((t) => t.status === col.key || (!t.status && col.key === 'open'));
           return (
-            <div key={col.key} className="k-col">
-              <div className="k-col-hdr" style={{ borderTop: `3px solid ${col.color}` }}>
-                {col.label}<span className="kc">{colTasks.length}</span>
-              </div>
+            <div key={col.key} className="min-h-[180px] overflow-hidden rounded-[var(--radius2)]
+              border border-[var(--border)] bg-[var(--bg2)]">
+              {/* The 3px top edge is the column's status colour, which is data. */}
               <div
-                className="k-cards"
-                onDragOver={(e) => { e.preventDefault(); setOver(col.key); }}
-                onDragLeave={() => setOver((o) => (o === col.key ? null : o))}
-                onDrop={(e) => { e.preventDefault(); handleDrop(col.key); }}
+                style={{ borderTop: `3px solid ${col.color}` }}
+                className="flex items-center gap-1.5 border-b border-[var(--border)]
+                  px-3 py-2.5 text-[12px] font-semibold"
               >
+                {col.label}
+                <span className="ml-auto rounded-lg bg-[var(--bg4)] px-1.5 py-px
+                  text-[11px] text-[var(--text3)]">{colTasks.length}</span>
+              </div>
+              <div className="flex min-h-[60px] flex-col gap-1.5 p-2">
                 {colTasks.length ? colTasks.map((t) => {
                   const { initials, style } = avatarProps(t.ownerName, 18);
                   return (
                     <div
                       key={t.zohoTaskId}
-                      className="k-card"
-                      draggable={mayDrag}
                       data-id={t.zohoTaskId}
-                      onDragStart={mayDrag
-                        ? (e) => { setDragged(t.zohoTaskId); e.dataTransfer.effectAllowed = 'move'; }
-                        : undefined}
                       onClick={() => onOpen(t.zohoTaskId)}
+                      // hover:-translate-y-px replaces `transform: translateY(-1px)`.
+                      // Tailwind writes the `translate` property, not `transform` — the
+                      // legacy .k-card:hover rule had to be deleted for this to take
+                      // effect, because the two properties do not conflict and both
+                      // would have applied. See the note in globals.css.
+                      className="cursor-pointer rounded-[var(--radius)] border
+                        border-[var(--border)] bg-[var(--bg3)] px-3 py-2.5
+                        transition-all duration-150 hover:-translate-y-px
+                        hover:bg-[var(--bg4)] hover:shadow-[var(--shadow)]"
                     >
-                      <div className="k-name">{t.name}</div>
-                      <div className="k-meta">
-                        <div className="avatar" style={style}>{initials}</div>
-                        <span className="k-proj">{t.account || ''}</span>
-                        <div className="prog-bar" style={{ width: 36 }}>
-                          <div className="prog-fill" style={{ width: `${t.progress}%`, background: progColor(t.progress) }} />
+                      <div className="mb-1.5 text-[12px] font-medium leading-[1.4] text-[var(--text)]">
+                        {t.name}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-[5px]">
+                        <Avatar initials={initials} style={style} />
+                        <span className="max-w-[90px] truncate text-[10px] text-[var(--text3)]">
+                          {t.account || ''}
+                        </span>
+                        {/* flex-1 AND w-9: .prog-bar carried flex:1 while the call site
+                            set width:36, so 36px is the basis and flex-grow expands it
+                            to fill the row. Keeping only the width leaves a stub bar. */}
+                        <div className="h-1 w-9 flex-1 overflow-hidden rounded-sm bg-[var(--bg4)]">
+                          <div className="h-full rounded-sm"
+                            style={{ width: `${t.progress}%`, background: progColor(t.progress) }} />
                         </div>
-                        <span style={{ fontSize: 10, color: 'var(--text3)' }}>{t.progress}%</span>
+                        <span className="text-[10px] text-[var(--text3)]">{t.progress}%</span>
                       </div>
                     </div>
                   );
                 }) : (
-                  <div className={`drop-zone${over === col.key ? ' dov' : ''}`} id={`dz-${col.key}`}>
-                    {mayDrag ? 'Drop here' : '—'}
+                  // border-2 border-dashed needs no border-0 guard here because all
+                  // four sides are wanted — unlike the single-side cases elsewhere.
+                  <div
+                    id={`dz-${col.key}`}
+                    className="rounded-[var(--radius)] border-2 border-dashed
+                      border-[var(--border2)] p-[14px] text-center text-[11px] text-[var(--text3)]"
+                  >
+                    —
                   </div>
                 )}
               </div>
@@ -190,32 +192,50 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
   return (
     <>
       {days.map((day) => (
-        <div key={day.label} className="day-view-section">
-          <div className={`day-view-hdr${day.isToday ? ' today' : ''}`}>
-            <span className="dvh-label">{day.label}</span>
-            <span className="dvh-cnt">{day.tasks.length}</span>
+        <div key={day.label} className="mb-4">
+          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--border)] pb-[5px] pt-[7px]">
+            {/* .day-view-hdr.today recoloured only the label, so the branch lives on
+                the label rather than the row. */}
+            <span className={`flex-1 text-[13px] font-bold ${
+              day.isToday ? 'text-[var(--accent)]' : 'text-[var(--text2)]'}`}>
+              {day.label}
+            </span>
+            <DayCount>{day.tasks.length}</DayCount>
           </div>
           {day.tasks.length ? (
-            <div className="task-table" style={{ marginBottom: 0 }}>
+            <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
               <div>{day.tasks.map((t) => <TaskRow key={t.zohoTaskId} t={t} cols="cols5" onOpen={onOpen} />)}</div>
             </div>
           ) : (
-            <div style={{ padding: '6px 0', fontSize: 12, color: 'var(--text3)', fontStyle: 'italic' }}>No tasks scheduled</div>
+            <div className="py-1.5 text-[12px] italic text-[var(--text3)]">No tasks scheduled</div>
           )}
         </div>
       ))}
 
       {noDue.length > 0 && (
-        <div className="day-view-section">
-          <div className="day-view-hdr">
-            <span className="dvh-label">No Due Date (In Progress)</span>
-            <span className="dvh-cnt">{noDue.length}</span>
+        <div className="mb-4">
+          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--border)] pb-[5px] pt-[7px]">
+            <span className="flex-1 text-[13px] font-bold text-[var(--text2)]">
+              No Due Date (In Progress)
+            </span>
+            <DayCount>{noDue.length}</DayCount>
           </div>
-          <div className="task-table" style={{ marginBottom: 0 }}>
+          <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
             <div>{noDue.map((t) => <TaskRow key={t.zohoTaskId} t={t} cols="cols5" onOpen={onOpen} />)}</div>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/** .dvh-cnt — the count pill in a day header. Smaller padding than the shared
+ *  CountPill, which is why it is not that. */
+function DayCount({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
+      px-[7px] py-px text-[11px] text-[var(--text3)]">
+      {children}
+    </span>
   );
 }

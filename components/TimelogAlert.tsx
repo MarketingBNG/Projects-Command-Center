@@ -85,7 +85,7 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
   return (
     <>
       {a.mine && (
-        <div style={wrap('var(--orange)')}>
+        <div data-volatile style={wrap('var(--orange)')}>
           <b style={{ color: 'var(--text)' }}>{TIMELOG_COPY.mineTitle(a.mine.range)}</b><br />
           {TIMELOG_COPY.mineBody}{' '}
           {/* "I just logged it" — forces a rebuild past the 6h cache. Without this,
@@ -103,7 +103,7 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
       )}
 
       {a.missing && (
-        <div style={wrap('var(--red)')}>
+        <div data-volatile style={wrap('var(--red)')}>
           <b style={{ color: 'var(--text)' }}>{TIMELOG_COPY.missingTitle(a.missing.range)}</b><br />
           <span style={{ color: 'var(--red)' }}>{TIMELOG_COPY.missingCount(a.missing.people.length)}</span>{' '}
           {a.missing.people.join(', ')}
