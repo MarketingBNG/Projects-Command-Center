@@ -72,12 +72,26 @@ export const ROLES_CONFIG: {
     // member of the Zoho Projects portal (checked against all 94 users on
     // 2026-08-15), so no Zoho task can be assigned to him and his card will read
     // "No tasks" until someone adds him as a portal user. Login works regardless.
-    // TEMPORARY — Karan raised to partner (21 Aug 2026) to exercise the full-access UI,
-    // which no account had ever been signed in as. Role is changed in place rather than
-    // moving the entry into ROLES_CONFIG.partners, so reverting is a one-word edit and the
-    // zohoAlias / team / canLogTime facts below stay attached to him. isFullAccess() now
-    // returns true for this address: it can see every team member's tasks and write to Zoho.
-    // Put this back to 'member' once the walkthrough is done.
+    // Karan holds the 'partner' role — full access, front end and server. Raised on
+    // 21 Aug to exercise the full-access UI, and made PERMANENT on 22 Aug at his request
+    // (he builds this dashboard and needs every surface reachable). The earlier note
+    // saying "put this back to 'member' once the walkthrough is done" is therefore gone,
+    // because a stale instruction to revoke access is worse than none.
+    //
+    // What this grants, so it is written down rather than inferred: isFullAccess() and
+    // canWrite() both return true, so this address sees every team member's tasks, the
+    // audit log, the leave list and the whole roster's hours, and may write to Zoho. The
+    // server enforces it from the session role in app/api/zoho/[...path]/route.ts, so it
+    // is real access and not a UI affordance.
+    //
+    // Still an existing 'partner' ROLE on an entry that stays in the members array, not a
+    // new role: the zohoAlias / team / canLogTime facts stay attached to him, and there is
+    // no fifth role for the five hand-written ['partner','controller'] checks to fall
+    // through (see the note on isFullAccess).
+    //
+    // Trade-off accepted knowingly: partner-worded strings — 'Partner Alerts',
+    // 'Escalated to Partner', '[Partner Alert]' — render for him, so anything flagged
+    // from this account reads to the team as though it came from Akshay.
     { name: 'Karan', initials: 'KR', email: 'marketing@usaindiacfo.com', role: 'partner', displayRole: 'Partner', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Karan', canLogTime: false, noLogReason: 'not a Zoho Projects user (shared mailbox)' },
     { name: 'Lakshya Dadhich', initials: 'LD', email: 'lakshya@usaindiacfo.com', role: 'member', team: 'Automation', reportsTo: 'Shweta Ramani', zohoAlias: 'Lakshya Dadhich' },
   ],
@@ -152,7 +166,19 @@ export const isManager = (r: Role | null) => r === 'manager';
 // isMember() was here. Its last two call sites were the member-only "Request a Task"
 // and "Flag for Review" affordances, both of which could only 403. Ask canWrite()
 // what someone may do, not which role they are — the question is capability.
-/** True for both partner AND controller (Akshay and Nidhi). */
+/**
+ * True for both partner AND controller (Akshay, Nidhi — and Karan, who holds the partner
+ * role; see his roster entry).
+ *
+ * THIS IS THE ONLY PLACE THAT SHOULD DECIDE WHAT FULL ACCESS MEANS, and five call sites
+ * do not ask it — api/audit, api/timelogs/leave, lib/timelog-scope, TimelogAlert and
+ * Today's leadership grouping each spell out `['partner', 'controller']` by hand. That is
+ * fine while there are exactly two full-access roles and a trap the moment there are
+ * three: a new role would reach the board and pass the write guard, but get no audit log,
+ * no leave list, only its own timelogs and no place in the leadership section — access
+ * that looks whole and is not. If you ever add one, change it here and fix those five in
+ * the same commit.
+ */
 export const isFullAccess = (r: Role | null) => r === 'partner' || r === 'controller';
 
 // ═══════════════════════════════════════════════════════════

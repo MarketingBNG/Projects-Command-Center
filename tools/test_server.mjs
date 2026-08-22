@@ -12,7 +12,7 @@
 //     identical before, which is why the original outage was undiagnosable.
 
 import { scopeTimelogPayload } from '../lib/timelog-scope.ts';
-import { canWrite, WRITE_ROLES } from '../lib/roles.ts';
+import { ALL_ROSTER, canWrite, isFullAccess, WRITE_ROLES } from '../lib/roles.ts';
 import { doRefresh, lastRefreshError } from '../lib/zoho.ts';
 import { cacheKey, staleKey, isRateLimited, retryAfterSeconds, MAX_RETRY_AFTER } from '../lib/cache.ts';
 
@@ -99,8 +99,39 @@ t('empty string CANNOT write',   canWrite('') === false);
 
 // The list itself, pinned. Adding 'member' here would silently grant every member write
 // access to every task in the portal, which is the one change this file must notice.
+//
+// It earned its keep on 22 Aug: an attempt to add a fifth 'developer' role failed this
+// line, which is the point — widening write access must be a deliberate edit here, never
+// a side effect of a change somewhere else. (That attempt was dropped; marketing@ holds
+// the existing partner role instead.)
 eq('WRITE_ROLES is exactly the three', WRITE_ROLES.join(','), 'partner,controller,manager');
 t('member is not in WRITE_ROLES', WRITE_ROLES.includes('member') === false);
+
+// ── Full access, pinned to the predicate rather than to a list ────────────────
+// isFullAccess() is the definition; five call sites re-spell ['partner','controller'] by
+// hand instead of asking it (api/audit, api/timelogs/leave, lib/timelog-scope,
+// TimelogAlert, Today's leadership grouping). Pinning the predicate here means a change
+// to what full access MEANS fails a test, and whoever fixes it is pointed at those five
+// by the note on isFullAccess in lib/roles.ts.
+t('partner HAS full access',     isFullAccess('partner') === true);
+t('controller HAS full access',  isFullAccess('controller') === true);
+t('manager has NOT full access', isFullAccess('manager') === false);
+t('member has NOT full access',  isFullAccess('member') === false);
+t('null has NOT full access',    isFullAccess(null) === false);
+// marketing@ (Karan) is a partner permanently, and full access has to be real on the
+// SERVER, not only in the UI. The timelog payload is scoped server-side from the session
+// role, so asserting the scope proves the grant reaches past the front end.
+{
+  const kr = scoped({ email: 'marketing@usaindiacfo.com', role: 'partner' });
+  t('marketing@ sees ALL timelogs, server-side', kr.scope === 'all');
+}
+{
+  const entry = ALL_ROSTER.find((r) => r.email === 'marketing@usaindiacfo.com');
+  t('marketing@ is on the roster',            !!entry);
+  t('...with the partner role',               entry?.role === 'partner');
+  t('...so canWrite() lets it write to Zoho', canWrite(entry?.role) === true);
+  t('...and isFullAccess() is true for it',   isFullAccess(entry?.role ?? null) === true);
+}
 
 // ── C. Cache keys and throttle detection ─────────────────────────────────────
 console.log('\n=== C. Cache keys are a pure function of path + query ===');

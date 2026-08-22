@@ -66,7 +66,15 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
     {
       name: 'Partners & Leadership',
       color: 'var(--green)',
-      members: ALL_MEMBERS.filter((m) => m.role === 'partner' || m.role === 'controller'),
+      // `!m.team` fixes a DOUBLE entry that has been on screen since 21 Aug. Karan sits
+      // on the Automation team and holds the partner role, so he matched this group AND
+      // the Automation group below — the same person rendered twice, with two task counts
+      // that both looked authoritative. Akshay and Nidhi carry `team: null`, so they are
+      // unaffected either way.
+      //
+      // Anyone with both full access and a team belongs under their team; this group is
+      // leadership, and leadership here is the people who are not on one.
+      members: ALL_MEMBERS.filter((m) => isFullAccess(m.role) && !m.team),
     },
     ...teamOrder.map((team) => ({
       name: team,
