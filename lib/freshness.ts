@@ -9,20 +9,39 @@
 // Pure and time-injectable so tools/test_freshness.mjs can assert the thresholds without
 // waiting hours.
 
-/** Past this age, a partner opening the board kicks a background refresh (self-healing). */
-export const BOARD_REFRESH_TRIGGER_MS = 90 * 60 * 1000;
-/** Pill stays green inside one normal cycle: 2h cadence + ~10m sweep + slack. */
-export const BOARD_FRESH_MS = 150 * 60 * 1000;
-/** Amber→red + banner ONLY once a scheduled sweep is clearly missed (>~2 cycles). */
-export const BOARD_STALE_MS = 270 * 60 * 1000;
+// ── These four numbers are one system, and the cron is part of it ─────────────
+//
+// Every threshold below is a multiple of how often the sweep actually runs. That makes
+// the cron schedule in .github/workflows/warm-index.yml load-bearing HERE, which is not
+// obvious from either file — so the cadence is stated as a constant and the ordering is
+// asserted in tools/test_freshness.mjs. Change the cron without changing this and the
+// test fails, which is the point: the thresholds were tuned for a 2-hour cadence and
+// silently left behind when the cron moved to 30 minutes, leaving the alarm at 4.5 hours
+// — nine missed sweeps before anyone was told. The founding incident of this project is
+// stale data rendering perfectly, so an alarm that no longer matches the cadence is the
+// specific failure this file exists to prevent.
+
+/** The cron cadence in .github/workflows/warm-index.yml. Keep the two in step. */
+export const SWEEP_CADENCE_MS = 30 * 60 * 1000;
+/** How long a full 158-page sweep takes end to end, measured 24 Aug 2026. */
+export const SWEEP_DURATION_MS = 12 * 60 * 1000;
+
+/** Past this age, a partner opening the board kicks a background refresh (self-healing).
+ *  One missed cycle: healthy data never reaches this age, so it cannot fire on health. */
+export const BOARD_REFRESH_TRIGGER_MS = 60 * 60 * 1000;
+/** Pill stays green inside one normal cycle: 30m cadence + ~12m sweep + slack. */
+export const BOARD_FRESH_MS = 75 * 60 * 1000;
+/** Amber→red + banner ONLY once scheduled sweeps are clearly being missed (~3 cycles). */
+export const BOARD_STALE_MS = 135 * 60 * 1000;
 /** While a snapshot has no build time yet, stay calm this long before warning. */
 export const REBUILD_GRACE_MS = 15 * 60 * 1000;
 
 // v27.55 fix 1: one BOARD_STALE_MS of 90min used to drive BOTH the refresh trigger and
-// the visual alarm. With a 120min sweep cadence the data legitimately reaches ~2h old
-// every healthy cycle, so the board called itself stale for ~30min of every cycle. A
-// warning that fires on healthy data teaches people to ignore warnings, so the three
-// numbers above are now separate and the alarm sits above the cadence.
+// the visual alarm. With the sweep cadence of the time the data legitimately reached ~2h
+// old every healthy cycle, so the board called itself stale for ~30min of every cycle. A
+// warning that fires on healthy data teaches people to ignore warnings, so the numbers
+// above are separate and the alarm sits above the cadence — which is why they all have to
+// move together when the cadence does.
 
 export type FreshnessLevel = 'fresh' | 'aging' | 'stale' | 'unknown';
 

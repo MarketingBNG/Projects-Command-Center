@@ -4,6 +4,7 @@
 import {
   freshnessInfo, freshnessDisplay,
   BOARD_FRESH_MS, BOARD_STALE_MS, REBUILD_GRACE_MS, BOARD_REFRESH_TRIGGER_MS,
+  SWEEP_CADENCE_MS, SWEEP_DURATION_MS,
 } from '../lib/freshness.ts';
 
 let pass = 0, fail = 0;
@@ -17,9 +18,16 @@ const agoMin = m => NOW - m * 60_000;
 console.log('=== Levels by age ===');
 ok('just built -> fresh',              freshnessInfo(agoMin(0), NOW).level === 'fresh');
 ok('30m -> fresh',                     freshnessInfo(agoMin(30), NOW).level === 'fresh');
-// The bug v27.55 fixed: a 2h cadence made the old 90m threshold fire every cycle.
-ok('130m (healthy cycle) -> still fresh, no false alarm',
-   freshnessInfo(agoMin(130), NOW).level === 'fresh');
+// The bug v27.55 fixed: a threshold below the sweep cadence fires every healthy cycle.
+// Stated against the cadence, not a literal — this assertion used to say "130m is a
+// healthy cycle", which was true at a 2-hour cadence and quietly became false at 30
+// minutes. A test that hard-codes a number the system derives cannot notice the system
+// moved.
+ok('a full healthy cycle -> still fresh, no false alarm',
+   freshnessInfo(NOW - (SWEEP_CADENCE_MS + SWEEP_DURATION_MS), NOW).level === 'fresh');
+// Well past healthy, but not yet alarming: amber with no banner is the honest middle.
+ok('twice a healthy cycle -> aging, still no banner',
+   freshnessDisplay(NOW - 2 * (SWEEP_CADENCE_MS + SWEEP_DURATION_MS), null, true, NOW).banner === null);
 ok('just under BOARD_FRESH_MS -> fresh',
    freshnessInfo(NOW - (BOARD_FRESH_MS - 1), NOW).level === 'fresh');
 ok('just over BOARD_FRESH_MS -> aging',
@@ -30,6 +38,20 @@ ok('just over BOARD_STALE_MS -> stale',
    freshnessInfo(NOW - (BOARD_STALE_MS + 1), NOW).level === 'stale');
 ok('no build time -> unknown',         freshnessInfo(null, NOW).level === 'unknown');
 ok('thresholds are ordered above the sweep cadence', BOARD_FRESH_MS < BOARD_STALE_MS);
+
+// THE CADENCE COUPLING. These four assertions are the reason SWEEP_CADENCE_MS exists as
+// a constant instead of a number in a comment. The thresholds were tuned for a 2-hour
+// cron; when the cron moved to 30 minutes nothing here failed, and the stale alarm sat at
+// 4.5 hours — nine missed sweeps before the board admitted anything was wrong. Relative
+// assertions could not catch it because every one of them was relative to the very
+// constants that were wrong.
+const healthyMax = SWEEP_CADENCE_MS + SWEEP_DURATION_MS;   // oldest a healthy board gets
+ok('green covers a full healthy cycle', BOARD_FRESH_MS > healthyMax);
+ok('self-heal cannot fire on healthy data', BOARD_REFRESH_TRIGGER_MS > healthyMax);
+// Two missed sweeps must be enough to raise the alarm. The old 270min against a 42min
+// healthy cycle needed six.
+ok('the alarm fires within ~3 missed cycles', BOARD_STALE_MS < 4 * healthyMax);
+ok('but never on one late cycle', BOARD_STALE_MS > 2 * healthyMax);
 
 console.log('\n=== Self-heal trigger (AppShell kicks a background sweep) ===');
 // The trigger must sit BELOW the alarm, not with it. That ordering is the whole point of

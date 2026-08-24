@@ -12,9 +12,36 @@ import type { Task } from './types.ts';
 // a test proving a guard still guards nothing. The real guard for the shape that
 // actually caused that bug is logHoursText() below, which IS called and IS tested.
 
+/**
+ * Whole days since Zoho last recorded a change, or null when it never said.
+ *
+ * NINTH v1/v3 DIVERGENCE, and the one with the widest blast radius so far. This read
+ * `Number(t.lastUpdated)`, which is correct for v1's `last_modified_time_long` — an
+ * epoch-milliseconds number. v3 does not carry that field at all (probed: 0 of 200
+ * rows), so the sweep falls back to `last_modified_time`, an ISO string. `Number(
+ * "2025-06-04T11:57:30.970Z")` is NaN.
+ *
+ * NaN is not a small error here, because every comparison against it is false:
+ *   * stalledTasks asked `d > 14` -> false for everything, so "Gone Quiet" showed
+ *     ZERO stalled tasks. Measured on the live index 24 Aug 2026: the true figure is
+ *     1,994 of 2,268 open tasks. The view built specifically to surface neglected
+ *     client work was reporting that none existed.
+ *   * isTouchedWithin asked `d <= 3` -> false for everything, so Active Now lost two
+ *     of its three evidence sources and showed only tasks whose status says "In
+ *     Progress" (true count within 3 days: 65).
+ *   * evidenceChips never rendered "Touched today" or "Touched Nd ago" at all.
+ *
+ * Both shapes are accepted now, and the epoch branch is kept rather than replaced: a
+ * record cached by an older build still holds the numeric form, and the /api/zoho
+ * proxy still speaks v1.
+ */
 export function daysSinceTouch(t: Task, now: number = Date.now()): number | null {
   if (!t.lastUpdated) return null;
-  return Math.floor((now - Number(t.lastUpdated)) / 86400000);
+  const raw = String(t.lastUpdated).trim();
+  // All digits -> v1's epoch milliseconds. Anything else -> an ISO instant.
+  const ms = /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor((now - ms) / 86400000);
 }
 
 function isTouchedWithin(t: Task, days: number, now: number = Date.now()): boolean {

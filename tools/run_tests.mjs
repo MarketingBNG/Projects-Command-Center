@@ -12,6 +12,7 @@ const SUITES = [
   'test_render.mjs',
   'test_status.mjs',
   'test_board.mjs',
+  'test_touch.mjs',
   'test_timelog_alert.mjs',
   'test_zoho_date.mjs',
   'test_freshness.mjs',
