@@ -79,6 +79,36 @@ export interface Task {
   /** Zoho's log_hours, whose shape varies by API version — always read it through
    *  logHoursText()/hasLoggedTime(), never String() it. See lib/tasks.ts. */
   logHours?: unknown;
+  /**
+   * The task's start date. Never treat it as a deadline — the overdue predicates in
+   * lib/format.ts read `dueDate` and must keep doing so, because a started task is not
+   * a late one.
+   *
+   * It does not fill the gap left by missing due dates: measured 24 Aug 2026, Zoho sets
+   * start and end together or not at all, so the 89% of open roster tasks with no
+   * `dueDate` have no `startDate` either. `createdTime` is what those tasks have.
+   */
+  startDate?: string;
+  /**
+   * When Zoho created the task — present on every row. For the 89% of open roster tasks
+   * carrying no date of any other kind, this is the only signal of how long the work
+   * has been outstanding.
+   */
+  createdTime?: string;
+  /** Subtask depth (0 = top level) and the parent's task id. The swept set stores
+   *  subtasks — it always did — but without these they were indistinguishable from
+   *  top-level work. */
+  depth?: number;
+  parentTaskId?: string;
+  /** Zoho milestone and tasklist names. Empty when the task sits in neither. */
+  milestone?: string;
+  tasklist?: string;
+  /** Hours actually booked to the task INCLUDING its subtasks, "H:MM". `logHours`
+   *  counts only the task itself, so the two legitimately differ and neither is a
+   *  substitute for the other. */
+  actualHours?: string;
+  /** 'billable' | 'non_billable' as Zoho spells it. */
+  billingType?: string;
   dirty?: boolean;
   pendingCreate?: boolean;
   lastUpdated?: string;

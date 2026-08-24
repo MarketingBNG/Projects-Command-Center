@@ -20,7 +20,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
+import { ROSTER_TASKS_KEY, ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
 import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
 import { ALL_ROSTER, isFullAccess } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
@@ -29,9 +29,15 @@ import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const DATA_KEY = 'roster_tasks:v1';
-const ACC_KEY = 'roster_sweep:acc';
-const CUR_KEY = 'roster_sweep:cursor';
+// v2, not v1. The stored record gained fields (start date, subtask parentage,
+// milestone/tasklist, actual hours) and a v1 payload read as v2 would look complete
+// while every new field was undefined — a half-right set, which this file has already
+// learned is worse than one that is plainly absent. A new key makes that impossible:
+// the old value simply misses and the sweep rebuilds. Same reason ACC/CUR move with
+// it — a part-built v1 accumulator must not be resumed into a v2 sweep.
+const DATA_KEY = ROSTER_TASKS_KEY;
+const ACC_KEY = 'roster_sweep:acc:v2';
+const CUR_KEY = 'roster_sweep:cursor:v2';
 const LOCK_KEY = 'roster_sweep:lock';
 const PAGES_PER_CHUNK = 25;
 
@@ -51,6 +57,49 @@ interface SweptTask {
   oz: string; oe: string; on: string;
   owners: { z: string; e: string; n: string }[];
   oc: number; lm: string | null; lh: unknown; pc: number;
+  /**
+   * start_date, which was being dropped. Worth having — a task that starts next month
+   * is not the same as one that started in May — but do NOT reach for it to rescue the
+   * undated majority. Measured on 191 roster rows, 24 Aug 2026: start_date is set on
+   * exactly the rows that also carry end_date, and on ZERO rows where end_date is
+   * empty. Zoho writes both or neither. The 89% of open roster tasks with no due date
+   * (2,004 of 2,257) have no start date either; `ct` below is the only time signal
+   * they have.
+   */
+  sd: string;
+  /** Subtask depth and parent. The portal task list DOES include subtasks (probed:
+   *  4 of the 200 rows on page 1, depth 1), and dropping `depth` stored them flat —
+   *  a subtask rendered as a top-level task with no sign it belonged to anything.
+   *  `pt` is parental_info.parent_task_id; '' at depth 0. */
+  dp: number; pt: string;
+  /**
+   * Milestone and tasklist names, '' when Zoho's placeholder "None".
+   *
+   * Measured on the same 191 rows: tasklist 191/191, milestone 0/191 — this portal does
+   * not use milestones at all. `ms` is kept because it costs nothing and an empty column
+   * is the honest answer to "which milestone", but do not build a view that assumes it
+   * is populated. `tl` is the real grouping the swept set previously had no way to
+   * express.
+   */
+  ms: string; tl: string;
+  /** budget_info.hourly_budget_info.actual_hours, "H:MM". Distinct from `lh` — this
+   *  rolls up subtask time, log_hours does not. Sparse — non-zero on 9 of 191 rows, so
+   *  treat "0:00" as "nothing booked", never as "no data". NOT accompanied by planned_hours:
+   *  that field is total_work x 60 (36:00 -> "2160:00", probed), so it is a unit bug
+   *  in Zoho's own output and storing it would put confident nonsense on a card. */
+  ah: string;
+  /**
+   * created_time and billing_type, both present on 191/191 rows measured.
+   *
+   * `ct` matters more than it looks: with no due date and no start date on 89% of open
+   * roster tasks, creation time is the ONLY thing that distinguishes a task raised this
+   * morning from one that has sat open since May 2025. Any "how long has this been
+   * outstanding" question has to be answered from it.
+   *
+   * `bt` is 'billable' | 'non_billable' | 'none' — Zoho's own spelling, and 'none' is a
+   * real value here, not a missing one.
+   */
+  ct: string; bt: string;
 }
 
 /**
@@ -108,10 +157,14 @@ export async function GET(request: NextRequest) {
       // and hiding them in the browser wastes payload and invites a counting bug the
       // first time someone sums the wrong array.
       //
-      // "Open" means is_closed_type === false, NOT status.name === 'Open'. This
-      // portal has eight statuses — Open, In Progress, On Hold, In Review, Working
-      // Draft, Client Review, Working Review, Completed — so matching on the name
-      // silently drops In Progress and In Review, which is most of the live work.
+      // "Open" means is_closed_type === false, NOT status.name === 'Open'. Counted on
+      // the live index 24 Aug 2026, this portal has FIFTEEN statuses, not the eight
+      // this comment used to claim: Open, In Progress, On Hold, In Review, Client
+      // Review, Working Draft, Delayed, Info Received, Approved By Client, UAT Done,
+      // Testing (all open) and Completed, Closed, Cancelled, Not To Be Done (all
+      // closed). Matching on the name would drop 232 open tasks across the ten
+      // non-"Open" open statuses — most of the live work. Zoho's own is_closed_type is
+      // the only answer that stays right when someone adds a sixteenth status.
       //
       // SEVENTH v1/v3 divergence: v1's task payload does NOT carry is_closed_type at
       // all (probed: status "Open" -> undefined), which is why the browser had to
@@ -280,6 +333,10 @@ export async function GET(request: NextRequest) {
         // Total owners including people outside the roster — lets the card show "+2"
         // so a partner can see the work is shared before reassigning it.
         oc: owners.length,
+        // last_modified_time_long does NOT exist on v3 (probed 24 Aug 2026: 0 of 200
+        // rows carry it), so this is always the ISO last_modified_time. The || is kept
+        // because v1 does carry the _long form and this record is read by code that
+        // predates the v3 move.
         lm: t.last_modified_time_long || t.last_modified_time || null,
         // v27.28: this read t.log_hours.log_hours — a key that DOES NOT EXIST on v3 —
         // so it stored '' for all 6,613 tasks, and aggregating those empty strings was
@@ -295,6 +352,16 @@ export async function GET(request: NextRequest) {
           ? { b: t.log_hours.billable_hours ?? '', n: t.log_hours.non_billable_hours ?? '', t: t.log_hours.total_hours ?? '' }
           : (t.log_hours ?? ''),
         pc: t.completion_percentage ?? 0,
+        sd: t.start_date || '',
+        dp: t.depth ?? 0,
+        pt: String(t.parental_info?.parent_task_id || ''),
+        // Zoho writes the literal string "None" for a task in no milestone. Storing
+        // that would render as a milestone called None on every card.
+        ms: t.milestone?.name && t.milestone.name !== 'None' ? t.milestone.name : '',
+        tl: t.tasklist?.name && t.tasklist.name !== 'None' ? t.tasklist.name : '',
+        ah: t.budget_info?.hourly_budget_info?.actual_hours || '',
+        ct: t.created_time || '',
+        bt: t.billing_type || '',
       };
     }
     if (list.length < 200) { complete = true; break; }

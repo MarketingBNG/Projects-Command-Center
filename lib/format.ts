@@ -10,16 +10,29 @@ import type { TaskStatus } from './types.ts';
  *
  * THE single definition. AppShell used to carry a private near-copy called
  * normaliseStatus for the swept payload, which is how two spellings of the same rule
- * end up disagreeing about what "In Review" means. This portal has eight statuses —
- * Open, In Progress, On Hold, In Review, Working Draft, Client Review, Working Review,
- * Completed — and all eight land correctly here.
+ * end up disagreeing about what "In Review" means.
+ *
+ * The portal has FIFTEEN statuses, not the eight this comment claimed. Counted on the
+ * live index 24 Aug 2026, with the count of tasks holding each:
+ *   open side   — Open 2,025 · In Progress 157 · Testing 22 · On Hold 16 · Client
+ *                 Review 12 · In Review 10 · UAT Done 9 · Working Draft 2 · Info
+ *                 Received 2 · Delayed 1 · Approved By Client 1
+ *   closed side — Completed 3,644 · Closed 918 · Cancelled 30 · Not To Be Done 4
+ *
+ * "UAT Done" is why the substring rules below are ordered the way they are. It is an
+ * OPEN status held by 9 live tasks, and the `done` rule matched it on the word "done"
+ * — so those tasks rendered as finished work on a board whose whole job is to show
+ * what is outstanding. UAT is a review stage, so it is matched as one, BEFORE any
+ * done-ish test can claim it. Zoho's is_closed_type is the authority on whether a task
+ * is finished (the sweep stores it, and AppShell only consults this function for tasks
+ * it says are open); this function decides which *shade* of open a task is.
  */
 export function normStat(r: string | null | undefined): TaskStatus {
   if (!r) return 'open';
   const s = r.toLowerCase().replace(/[\s_-]+/g, '');
+  if (s.includes('uat') || s.includes('review') || s.includes('testing')) return 'review';
   if (s.includes('done') || s.includes('complet') || s.includes('closed')) return 'done';
   if (s.includes('progress') || s.includes('ongoing')) return 'inprogress';
-  if (s.includes('review') || s.includes('testing')) return 'review';
   if (s.includes('block') || s.includes('hold') || s.includes('delay')) return 'blocked';
   return 'open';
 }

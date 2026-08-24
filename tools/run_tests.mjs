@@ -10,6 +10,7 @@ const SUITES = [
   'test_matcher.mjs',
   'test_visibility.mjs',
   'test_render.mjs',
+  'test_status.mjs',
   'test_board.mjs',
   'test_timelog_alert.mjs',
   'test_zoho_date.mjs',

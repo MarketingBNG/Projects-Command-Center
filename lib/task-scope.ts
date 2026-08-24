@@ -11,10 +11,11 @@
 // next sweep, whereas a false ALLOW hands one team another team's client work.
 
 import { allowedOwnerEmails, isFullAccess } from './roles.ts';
+import { ROSTER_TASKS_KEY } from './cache.ts';
 import { kvGet } from './redis.ts';
 import type { CurrentUser } from './types.ts';
 
-const ROSTER_KEY = 'roster_tasks:v1';
+const ROSTER_KEY = ROSTER_TASKS_KEY;
 
 interface SweptTask {
   id?: string;

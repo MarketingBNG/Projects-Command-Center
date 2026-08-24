@@ -32,6 +32,17 @@ export const ACCESS_TOKEN_TTL = 3300;
 export const PROJECT_META_TTL = 12 * 60 * 60;
 export const AUDIT_TTL = 90 * 24 * 60 * 60;
 
+/**
+ * THE key the completed portal sweep is stored under. Defined once, here, because it
+ * has three readers — app/api/roster-tasks (writer), lib/task-scope.ts (the visibility
+ * gate) and app/api/priority-order (the manager rank check) — and all three had it
+ * spelled out as a literal. Bumping the version in the writer alone therefore pointed
+ * the two readers at a key that no longer exists: task-scope.ts fails CLOSED (every
+ * task denied) and priority-order silently drops a manager's whole drag payload. A
+ * shape change must move all three at once or it moves none.
+ */
+export const ROSTER_TASKS_KEY = 'roster_tasks:v2';
+
 export const cacheKey = (subPath: string, search: string) => 'zohocache:' + subPath + search;
 export const staleKey = (subPath: string, search: string) => 'zohostale:' + subPath + search;
 

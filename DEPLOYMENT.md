@@ -36,8 +36,8 @@ from Zoho or expendable — losing the lot costs one slow reload, nothing else:
 | `zohocache:*` | 14 min | Primary Zoho response cache |
 | `zohostale:*` | 30 min | Stale backup, served when Zoho throttles |
 | `last_data_ok` | none | Timestamp `/api/health` measures staleness against |
-| `roster_tasks:v1` | 24 h | The completed portal sweep |
-| `roster_sweep:acc` / `:cursor` | 6 h | In-progress sweep state |
+| `roster_tasks:v2` | 48 h | The completed portal sweep. Key lives in `lib/cache.ts` (`ROSTER_TASKS_KEY`) — bump it whenever the stored record's shape changes, so a stale payload misses instead of being read with fields missing |
+| `roster_sweep:acc:v2` / `:cursor:v2` | 6 h | In-progress sweep state. Versioned with the record shape — a part-built v1 accumulator must never be resumed into a v2 sweep |
 | `project_meta:v1` | 12 h | Client / service / partner per project |
 | `timelogs:week:7` | 6 h | The weekly logging sweep |
 | `timelogs:leave` | none | Mirror of the leave list — read only when the database is down |

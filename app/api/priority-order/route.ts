@@ -13,6 +13,7 @@
 // ordering, not data that exists nowhere else — which is the line lib/prisma.ts draws.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { ROSTER_TASKS_KEY } from '@/lib/cache';
 import { getSession } from '@/lib/auth';
 import { allowedOwnerEmails, canWrite, isManager, matchOwner } from '@/lib/roles';
 import { kvGet, kvPut } from '@/lib/redis';
@@ -65,7 +66,7 @@ export async function POST(request: NextRequest) {
     allowedIds = new Set();
     const emails = allowedOwnerEmails(user);
     try {
-      const raw = await kvGet('roster_tasks:v1');
+      const raw = await kvGet(ROSTER_TASKS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { tasks?: { id?: string | number; owners?: unknown[] }[] };
         for (const t of parsed.tasks || []) {

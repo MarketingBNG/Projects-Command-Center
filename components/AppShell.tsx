@@ -613,6 +613,17 @@ function fromSwept(s: Record<string, any>): Task {
     project: s.pname || '',
     zohoProjectId: s.pid || '',
     lastUpdated: s.lm || undefined,
+    // Carried through, not derived. Every one of these is already on the swept record
+    // (see SweptTask in app/api/roster-tasks/route.ts) and was being dropped here —
+    // the same failure as `owners`, which is how 44% of co-owned tasks went missing.
+    startDate: s.sd || '',
+    createdTime: s.ct || '',
+    depth: s.dp ?? 0,
+    parentTaskId: s.pt || '',
+    milestone: s.ms || '',
+    tasklist: s.tl || '',
+    actualHours: s.ah || '',
+    billingType: s.bt || '',
     // v27.28: the two API versions disagree on FORMAT as well as keys, so the raw
     // object is carried through and logHoursText() decides. Never String() this.
     logHours: s.lh && typeof s.lh === 'object'
