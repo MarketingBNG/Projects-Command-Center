@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react';
 import { ActionButton } from '@/components/ui/action';
 import { CloseX } from './SettingsPanel';
-import { progColor, statLabel } from '@/lib/format';
+import { normStat, progColor, statLabel } from '@/lib/format';
 import { canWrite, isFullAccess } from '@/lib/roles';
 import { toIsoDate } from '@/lib/zoho-date';
 import Timeline from './Timeline';
@@ -49,6 +49,11 @@ export default function DetailPanel({
   const [dueDate, setDueDate] = useState('');
   const [comments, setComments] = useState<Comment[] | null>(null);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  // The live re-read of THIS task (see /api/task/[id]). The board is served from a
+  // sweep that can be ~45 min old, which is fine for a list and not fine for the record
+  // someone is about to save over.
+  const [live, setLive] = useState<{ status: string; progress: number; due: string; owner: string } | null>(null);
+  const [liveNote, setLiveNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!task) return;
@@ -59,6 +64,8 @@ export default function DetailPanel({
     setDueDate(toIsoDate(task.dueDate));
     setComments(null);
     setCommentsError(null);
+    setLive(null);
+    setLiveNote(null);
 
     if (!task.zohoTaskId || !task.zohoProjectId) { setCommentsError('Save task to Zoho first'); return; }
     let cancelled = false;
@@ -66,6 +73,33 @@ export default function DetailPanel({
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => { if (!cancelled) setComments(d?.comments || []); })
       .catch(() => { if (!cancelled) setCommentsError('Could not load comments'); });
+
+    // Re-read this one task from Zoho. Deliberately NOT applied to the form inputs: the
+    // panel's fields are what the user is about to write, and moving them under the
+    // cursor mid-edit is how someone saves a value they never chose. The live answer is
+    // SHOWN instead, next to the stale one, and adopting it is a click.
+    fetch(`/api/task/${encodeURIComponent(task.zohoTaskId)}?project=${encodeURIComponent(task.zohoProjectId)}`,
+      { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        if (cancelled) return;
+        if (d?.onRoster === false) {
+          setLiveNote('No longer assigned to anyone on the roster — reassigned in Zoho.');
+          return;
+        }
+        const t = d?.task;
+        if (!t) return;
+        setLive({
+          status: String(t.st || ''),
+          progress: Number(t.pc ?? 0),
+          due: String(t.due || ''),
+          owner: String(t.on || ''),
+        });
+      })
+      // Silent on failure, by design. The cached record is still perfectly usable and a
+      // red banner over a working panel would train people to ignore banners.
+      .catch(() => { /* keep the cached copy */ });
+
     return () => { cancelled = true; };
   }, [task]);
 
@@ -87,6 +121,25 @@ export default function DetailPanel({
   // join in AppShell. They used to be reached through an inline
   // `task as Task & { service?: string }` cast here and again in MemberTaskBox — two
   // casts asserting a shape the type did not have, so nothing checked either one.
+  // What the live read disagrees with, if anything. Compared against the CACHED record
+  // (task.*), not against the form inputs — the question being answered is "has Zoho
+  // moved since the sweep", not "have I typed something".
+  //
+  // Due dates are compared as ISO days. The cached record and the live one can spell the
+  // same day differently (the sweep stores Zoho's timestamp, the panel's input is
+  // date-only), and a format difference rendered as a change would cry wolf on every
+  // task with a due date.
+  const drift = live ? [
+    live.status && live.status !== (task.zohoStatus || '')
+      ? { l: 'Status', was: statLabel(String(task.status)), now: live.status } : null,
+    live.progress !== (task.progress || 0)
+      ? { l: 'Progress', was: `${task.progress || 0}%`, now: `${live.progress}%` } : null,
+    toIsoDate(live.due) !== toIsoDate(task.dueDate)
+      ? { l: 'Due', was: toIsoDate(task.dueDate) || 'none', now: toIsoDate(live.due) || 'none' } : null,
+    live.owner && live.owner !== (task.ownerName || '')
+      ? { l: 'Assignee', was: task.ownerName || 'none', now: live.owner } : null,
+  ].filter(Boolean) as { l: string; was: string; now: string }[] : [];
+
   const meta: { l: string; v: string; link?: string }[] = [
     // v27.12: the detail panel is where "whose work is this, and what kind" belongs.
     // Client is the CRM account; Project is the full Zoho project title.
@@ -116,6 +169,47 @@ export default function DetailPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto px-[18px] py-[14px]">
+        {/* Zoho has moved since the last sweep. Shown, never auto-applied — see the
+            note in the effect above. */}
+        {drift.length > 0 && (
+          <div className="mb-[14px] rounded-[6px] border border-[var(--yellow)] bg-[var(--yellow)]/10 px-[12px] py-[10px]">
+            <div className="mb-[6px] text-[11px] font-semibold uppercase tracking-wide text-[var(--yellow)]">
+              Changed in Zoho since this board loaded
+            </div>
+            {drift.map((d) => (
+              <div key={d.l} className="text-[12px] leading-[1.6] text-[var(--text2)]">
+                {d.l}: <span className="line-through opacity-60">{d.was}</span>{' '}
+                <span className="font-semibold text-[var(--text)]">{d.now}</span>
+              </div>
+            ))}
+            {canEdit && (
+              <button
+                type="button"
+                className="mt-[8px] text-[11px] font-semibold text-[var(--accent)] underline"
+                onClick={() => {
+                  if (live) {
+                    setProgress(live.progress);
+                    // normStat, NOT live.status. The select's options are slugs
+                    // ('inprogress'); live.status is Zoho's display name ('In
+                    // Progress'). Assigning the display name matches no option, so the
+                    // select renders blank and Save writes a status the portal has never
+                    // heard of.
+                    setStatus(normStat(live.status));
+                    setDueDate(toIsoDate(live.due));
+                  }
+                }}
+              >
+                Use the current values
+              </button>
+            )}
+          </div>
+        )}
+        {liveNote && (
+          <div className="mb-[14px] rounded-[6px] border border-[var(--border)] px-[12px] py-[10px]
+            text-[12px] leading-[1.5] text-[var(--text2)]">
+            {liveNote}
+          </div>
+        )}
         <div className="mb-[18px]">
           <DpH4>Details</DpH4>
           <div className="grid grid-cols-2 gap-1.5" id="dp-meta">

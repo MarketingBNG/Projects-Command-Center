@@ -2,22 +2,38 @@ name: Warm task index
 
 # Keeps the Zoho task index built so nobody meets the "Building the task index" screen.
 #
-# Why here and not a Vercel cron: a full sweep is ~7 chunks with a 20s pause between
+# Why here and not a Vercel cron: a full sweep is ~14 chunks with a 20s pause between
 # them, and app/api/roster-tasks/route.ts sets maxDuration = 60 — one request advances
 # one chunk and returns. A scheduler therefore has to CALL IT REPEATEDLY, which a
 # once-a-day Vercel cron cannot do. GitHub Actions has no per-step cap, so one job can
 # drive the whole sequence.
 #
-# The index lives 48h (DATA_TTL), so twice a day leaves margin for a failed run.
+# Every 30 minutes, NOT twice a day. The index lives 48h (DATA_TTL), so twice daily was
+# enough to stop it expiring — but expiry was never the real problem. The board is only
+# ever as fresh as the last completed sweep, so a 12-hour cadence meant a task closed at
+# 09:00 still showed as open at 18:00. Zoho's portal task endpoint accepts no "modified
+# since" filter and no sort order (probed 24 Aug 2026: the params it recognises are
+# silently ignored and the rest 400), so there is no incremental refresh to reach for —
+# every refresh is all 158 pages or nothing. Sweeping more often is therefore the only
+# lever short of webhooks, and it is well within budget: ~158 calls per sweep against
+# Zoho's ceiling of 100 requests per 2 minutes.
+#
+# Worst-case staleness is now ~45 min (30-min cadence plus the ~12 min a sweep takes),
+# down from ~12 h. True real-time needs Zoho webhooks pushing single-task updates; that
+# is deliberately not built yet.
+#
 # Authentication is the CRON_SECRET shared key — see isKeyedCaller() in the route.
 
 on:
   schedule:
-    - cron: '30 1,13 * * *'   # 07:00 and 19:00 IST
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
-# Two runs sweeping at once would fight over Zoho's 100-request/2-minute budget. The
-# server also holds its own lock, but not queueing here keeps the logs readable.
+# Two runs sweeping at once would fight over Zoho's 100-request/2-minute budget. At a
+# 30-minute cadence against a ~12-minute sweep that is no longer hypothetical — a slow
+# run can still be going when the next fires. The server's own lock makes the loser
+# harmless (it gets 202 "locked" and waits), but cancelling the older run would abandon
+# a nearly-complete sweep, so the newer one is dropped instead.
 concurrency:
   group: warm-index
   cancel-in-progress: false

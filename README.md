@@ -76,12 +76,27 @@ who notices first:
    (`lib/sweep.ts`) and shows progress, because a 15-minute silent wait reads as broken.
 2. **A partner opening a board older than 90 minutes** — the same sweep, in the
    background, with the existing data left on screen (`BOARD_REFRESH_TRIGGER_MS`).
-3. **GitHub Actions**, twice daily (`.github/workflows/warm-index.yml`), so the index
-   is warm before anyone signs in.
+3. **GitHub Actions**, every 30 minutes (`.github/workflows/warm-index.yml`), so the
+   index is warm before anyone signs in and never far behind Zoho.
 
 A Redis lock (`roster_sweep:lock`) keeps all three to one build. Actions rather than
-Vercel cron because a full sweep is ~7 chunks over ~15 minutes and one request advances
+Vercel cron because a full sweep is ~14 chunks over ~12 minutes and one request advances
 one chunk — a once-a-day cron cannot drive that sequence; an Actions job can.
+
+### How fresh the board actually is
+
+Worst case ~45 minutes: the 30-minute sweep cadence plus the ~12 minutes a sweep takes.
+It is not real time, and it cannot cheaply be made so — Zoho's portal task endpoint
+supports no "modified since" filter and no sort order (probed 24 Aug 2026: recognised
+params are silently ignored, unrecognised ones 400), so there is no incremental refresh
+available. Every refresh is all 158 pages or none.
+
+Two things close the gap where it matters, without polling harder:
+
+* **The detail panel reads its task live** from v3 on open (`/api/task/[id]`), so the
+  record you are about to edit is current even if the index is 40 minutes old.
+* **Zoho webhooks** would give true real time by pushing single-task updates as they
+  happen. Deliberately not built yet — it is the right answer, not a quick one.
 
 ## Health
 
