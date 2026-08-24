@@ -5,7 +5,7 @@
 // public/index.html and eval them via a temp file — with an absolute path baked in
 // from another machine, so they had stopped running here at all. Since the Next.js
 // migration the same code is a real module, so this imports it directly.
-import { matchOwner, matchMemberByName, ALL_MEMBERS } from '../lib/roles.ts';
+import { matchMemberByName, matchOwner, ALL_MEMBERS } from '../lib/roles.ts';
 
 let pass = 0, fail = 0;
 const t = (desc, got, want) => {
@@ -71,7 +71,20 @@ for (const [email, want] of [
 console.log('\n=== D. No email available (older payloads) ===');
 t('full_name exact still works', matchOwner({ name:'Khemchand .', full_name:'Khemchand .' }), 'Khemchand');
 t('unique first name resolves',  matchOwner({ name:'Dakshita' }), 'Dakshita Tanwar');
-t('ambiguous first name refuses', matchOwner({ name:'Manish' }), 'Manish Thakur'); // unique in roster
+// This assertion used to expect 'Manish Thakur', with the comment "unique in roster" —
+// while calling itself "ambiguous first name refuses". The name was right and the
+// expectation was the bug. Manish IS unique on the roster and is NOT unique in the
+// portal: Manish Thakur (roster, a team leader) and Manish Rajwani both own tasks, and
+// uniqueness has to be measured against the people who can own a task, not against the
+// 17 we happen to track. A bare "Manish" is Zoho declining to say which one.
+t('a first name shared in the PORTAL refuses, though unique on the roster',
+  matchOwner({ name:'Manish' }), null);
+// The consequence, stated plainly: a task Zoho labels only "Manish" is now unattributed
+// rather than placed on Manish Thakur's board. That is the intended trade — the same one
+// this file's other 8 misattribution cases already make.
+t('a first name unique in the whole portal still resolves',
+  matchOwner({ name:'Dakshita' }), 'Dakshita Tanwar');
+t('so does another', matchOwner({ name:'Khemchand' }), 'Khemchand');
 t('unknown person -> null',       matchOwner({ name:'Zaphod Beeblebrox' }), null);
 // Regression: a full name with a DIFFERENT surname must not collapse onto the
 // only roster member sharing the first name.
@@ -87,6 +100,25 @@ t('matchMemberByName("Shweta Gupta")',  matchMemberByName('Shweta Gupta'), null)
 t('matchMemberByName("Gaurav Bansal")', matchMemberByName('Gaurav Bansal'), null);
 t('matchMemberByName("Manish Thakur")', matchMemberByName('Manish Thakur'), 'Manish Thakur');
 t('matchMemberByName("Khemchand .")',   matchMemberByName('Khemchand .'), 'Khemchand');
+
+
+console.log('\n=== F. Portal-level ambiguity, measured not assumed ===');
+// AMBIGUOUS_FIRST_NAMES is a measurement (96 portal users, 24 Aug 2026), so it can go
+// stale — the day a second Krishna joins, "Krishna" becomes a hazard with no code change.
+// These assertions pin the five names that currently collide with a ROSTER member, which
+// are the ones that cause a wrong attribution rather than merely no attribution.
+for (const bare of ['manish', 'nidhi', 'shweta', 'shreya', 'tanisha']) {
+  t(`bare "${bare}" is refused by matchOwner`, matchOwner({ name: bare }), null);
+  const m = matchMemberByName(bare);
+  if (m === null) { pass++; console.log(`  PASS  bare "${bare}" is refused by matchMemberByName`); }
+  else { fail++; console.log(`  FAIL  bare "${bare}" resolved to ${m.name} in matchMemberByName`); }
+}
+// Every one of those five names DOES belong to a roster member, so the exact form must
+// keep working — refusing the surname too would lose the attribution entirely.
+t('the full roster name still resolves', matchOwner({ full_name: 'Manish Thakur' }), 'Manish Thakur');
+t('and the other half of the collision is still nobody', matchOwner({ full_name: 'Manish Rajwani' }), null);
+// Email always wins, ambiguous first name or not — it is the only exact identifier.
+t('email beats an ambiguous name', matchOwner({ name: 'Manish', email: 'manish.singh@usaindiacfo.com' }), 'Manish Thakur');
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

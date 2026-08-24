@@ -258,6 +258,46 @@ export function findUserByEmail(inputEmail: string): RosterEntry | null {
 // A genuine second address for a roster member goes in `emailAliases` — written down,
 // one person at a time. Guessing at identity is not available here.
 
+// ═══════════════════════════════════════════════════════════
+// AMBIGUOUS FIRST NAMES — measured against the PORTAL, not the roster
+// ═══════════════════════════════════════════════════════════
+// Both name matchers below allow a bare first name ("Manish", with no surname — Zoho
+// really does send that) to resolve to a person, but ONLY when it is unambiguous. The
+// bug was in the population that word was measured against: uniqueness was checked
+// among the 17 roster members, while the people who can own a task number 96. A first
+// name unique on the roster is not unique in the firm.
+//
+// Counted from the live portal user list on 24 Aug 2026 (96 users,
+// GET /api/v3/portal/{id}/users?per_page=200 — re-run that to refresh this).
+//
+// Shared with a ROSTER member, so these are the live misattribution hazards:
+//   manish   Manish Thakur (roster)   / Manish Rajwani
+//   nidhi    Nidhi Jain (roster)      / Nidhi Kalani
+//   shweta   Shweta Ramani (roster)   / Shweta Gupta
+//   shreya   Shreya Jain (roster)     / Shreya Sharma
+//   tanisha  Tanisha Murkya (roster)  / Tanisha Khandelwal
+//
+// Shared between two non-roster users. Listed because the roster is not fixed — the day
+// someone named Vidhi or Ishika joins it, the hazard appears with no code change:
+//   naman · swapnil · ishika (x3) · harsh · vidhi · abhishek · gaurav
+//
+// A bare first name in this set resolves to NOBODY. An unattributed task is recoverable;
+// a task shown against — or made writable by — the wrong person is not.
+export const AMBIGUOUS_FIRST_NAMES = new Set([
+  'manish', 'nidhi', 'shweta', 'shreya', 'tanisha',
+  'naman', 'swapnil', 'ishika', 'harsh', 'vidhi', 'abhishek', 'gaurav',
+]);
+
+/** A bare first name we are allowed to resolve: present, long enough, not shared. */
+function firstNameIsUsable(bare: string): boolean {
+  if (!bare || bare.includes(' ') || bare.length <= 3) return false;
+  if (AMBIGUOUS_FIRST_NAMES.has(bare)) {
+    console.warn('[roles] first name is shared by more than one person in the portal, refusing to guess:', bare);
+    return false;
+  }
+  return true;
+}
+
 // v27.3: tightened. The old last-resort rule matched if ANY name part of a roster
 // member appeared anywhere in the owner string, so a task owned by "Nidhi Kalani"
 // (not on the roster) matched roster member "Nidhi Jain", and "Shweta Gupta"
@@ -278,10 +318,13 @@ export function matchMemberByName(nameStr: string | null | undefined): Member | 
 
   // Same rule as _matchOwner: only a BARE first name may fall back. A two-part name
   // that failed the exact check is a different person — "Shweta Gupta" must not
-  // resolve to roster member "Shweta Ramani".
-  if (n.includes(' ')) return null;
+  // resolve to roster member "Shweta Ramani". And a bare first name shared by two
+  // people in the PORTAL is refused even when only one of them is on the roster — see
+  // AMBIGUOUS_FIRST_NAMES. This path feeds taskOwnerMembers(), which decides who sees
+  // a task, so guessing here is a visibility decision, not a cosmetic one.
+  if (!firstNameIsUsable(n)) return null;
 
-  if (n.length > 2) {
+  {
     const hits = ALL_MEMBERS.filter((x) => {
       const xF = x.name.toLowerCase().split(' ')[0];
       const aF = x.zohoAlias ? x.zohoAlias.toLowerCase().split(' ')[0] : '';
@@ -353,9 +396,12 @@ export function matchOwner(ownerObj: ZohoOwner | string | null | undefined): Mem
   // only "Nidhi" on the roster. Requiring a single token is what separates
   // "Zoho abbreviated the name" from "this is somebody else".
   const best = full || nm;
-  if (best.includes(' ')) return null;
+  // One token, long enough, and not a first name two people in the portal share. The
+  // portal-level check is the fix for a real gap: "Nidhi" was unique on the roster and
+  // therefore accepted, while the portal holds both Nidhi Jain and Nidhi Kalani.
+  if (!firstNameIsUsable(best)) return null;
 
-  if (best.length > 3) {
+  {
     const hits = users.filter((u) => {
       const uF = u.name.toLowerCase().split(' ')[0];
       const aF = u.zohoAlias ? u.zohoAlias.toLowerCase().split(' ')[0] : '';
