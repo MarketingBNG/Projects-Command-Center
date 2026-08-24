@@ -5,7 +5,7 @@
 // Imports ROLES_CONFIG and canSeeMatch from lib/roles.ts so this tests the shipped
 // config, not a copy of it. (Before the Next.js migration these were string-extracted
 // from public/index.html.)
-import { ALL_MEMBERS, canSeeMatch, getOwnTasks, getTrackedTasks, taskOwnerMembers } from '../lib/roles.ts';
+import { ALL_MEMBERS, ALL_ROSTER, canSeeMatch, findUserByEmail, getOwnTasks, getTrackedTasks, taskOwnerMembers } from '../lib/roles.ts';
 
 // Mirrors getTrackedTasks()/renderTodayManager(): own team UNION can_see.
 function scopeFor(user) {
@@ -97,6 +97,41 @@ console.log('\n=== Nidhi Kalani is not on the roster at all ===');
 const kalani = ALL_MEMBERS.find(m => /kalani/i.test(m.name) || /^nidhi@/i.test(m.email || ''));
 if (!kalani) { pass++; console.log('  PASS  no Nidhi Kalani / nidhi@ entry present'); }
 else { fail++; console.log('  FAIL  found:', kalani.name, kalani.email); }
+
+console.log('\n=== THE SIGN-IN GATE: findUserByEmail must not guess at identity ===');
+// findUserByEmail is the roster check in lib/auth.ts's signIn callback AND the source of
+// `role` on every token refresh, so a wrong match here is not a display bug — it hands one
+// person another person's identity, role and client visibility.
+//
+// It used to match on a local-part prefix ("nidhi@" ~ "nidhi.jain@"). Every address below
+// is a REAL portal account that logged time in the week of 24 Aug 2026, none on the
+// roster, all on an allowed domain — so each cleared the domain gate and received a roster
+// member's session. The same collisions were already asserted for matchOwner() in
+// tools/test_matcher.mjs; the auth path disagreed with it.
+const okk = (d, c) => { if (c) { pass++; console.log(`  PASS  ${d}`); } else { fail++; console.log(`  FAIL  ${d}`); } };
+for (const [email, who] of [
+  ['nidhi@usaindiacfo.com',         'Nidhi Kalani (roster has Nidhi Jain, CONTROLLER)'],
+  ['shweta.gupta@usaindiacfo.com',  'Shweta Gupta (roster has Shweta Ramani, MANAGER)'],
+  ['tanisha@usaindiacfo.com',       'Tanisha Khandelwal (roster has Tanisha Murkya)'],
+  ['shreya.sharma@usaindiacfo.com', 'Shreya Sharma (roster has Shreya Jain)'],
+  ['simran.s@usaindiacfo.com',      'Simran Sadnani (roster has Simran Teckchandani)'],
+]) {
+  const m = findUserByEmail(email);
+  okk(`${email} refused — ${who}`, m === null);
+}
+
+// The legitimate paths must still work, or this locks the firm out instead of letting
+// strangers in.
+const ex = ALL_ROSTER[0];
+okk('an exact roster address still resolves', findUserByEmail(ex.email)?.email === ex.email);
+okk('exact match ignores case and surrounding space',
+    findUserByEmail(`  ${ex.email.toUpperCase()}  `)?.email === ex.email);
+// bngadvisors.com <-> usaindiacfo.com is the same human on two company domains — a stated
+// fact about this org, not a guess about a name.
+okk('the domain alias still resolves',
+    findUserByEmail(ex.email.replace('@usaindiacfo.com', '@bngadvisors.com'))?.email === ex.email);
+okk('an unknown address is refused', findUserByEmail('someone.random@usaindiacfo.com') === null);
+okk('an empty address is refused', findUserByEmail('') === null);
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

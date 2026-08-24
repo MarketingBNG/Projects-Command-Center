@@ -13,6 +13,15 @@ export interface RosterEntry {
   team: string | null;
   reportsTo?: string;
   zohoAlias?: string;
+  /**
+   * Additional email addresses that are genuinely THIS person, for sign-in.
+   *
+   * Exact strings only, added deliberately. This replaced a local-part prefix
+   * heuristic in findUserByEmail that let four real non-roster accounts sign in as
+   * roster members — see the note there. If someone cannot sign in, add their actual
+   * address here after confirming it is them; do not reintroduce pattern matching.
+   */
+  emailAliases?: string[];
   /** Additive cross-team visibility. Never subtractive. */
   can_see?: string[];
   canLogTime?: boolean;

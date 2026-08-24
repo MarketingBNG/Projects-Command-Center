@@ -227,17 +227,36 @@ export function findUserByEmail(inputEmail: string): RosterEntry | null {
            ue.replace('@usaindiacfo.com', '@bngadvisors.com') === email;
   });
   if (match) return match;
-  // Local-part prefix fallback: nidhi@ ↔ nidhi.jain@ (same domain)
-  const [local, domain] = email.split('@');
-  if (domain === 'usaindiacfo.com' && local) {
-    match = all.find((u) => {
-      const [uLocal, uDomain] = (u.email || '').toLowerCase().split('@');
-      if (uDomain !== 'usaindiacfo.com') return false;
-      return uLocal === local || uLocal.startsWith(local + '.') || local.startsWith(uLocal + '.');
-    });
-  }
+  // Explicit aliases only. NO local-part prefix matching — see below.
+  match = all.find((u) => (u.emailAliases || []).some((a) => a.toLowerCase() === email));
   return match || null;
 }
+
+// ── Why there is no prefix fallback here ─────────────────────────────────────
+// There used to be one: "nidhi@ ↔ nidhi.jain@ (same domain)", matching when either
+// local-part was a dotted extension of the other. It was a privilege escalation, and
+// the accounts it hands out are real — every one of these logged time in the portal
+// this week, and all are @usaindiacfo.com, so all clear the domain gate in lib/auth.ts:
+//
+//   nidhi@         is Nidhi Kalani        -> signed in as Nidhi Jain, role CONTROLLER
+//   shweta.gupta@  is Shweta Gupta        -> signed in as Shweta Ramani, role MANAGER
+//   tanisha@       is Tanisha Khandelwal  -> signed in as Tanisha Murkya
+//   shreya.sharma@ is Shreya Sharma       -> signed in as Shreya Jain
+//
+// None of those four is on the roster. Each would have received another person's
+// identity, role, team and visibility — a controller sees every client in the firm and
+// may write. findUserByEmail is the roster gate for the signIn callback AND the source
+// of role on every token refresh, so this was the whole authorisation model resting on
+// a string heuristic.
+//
+// The same four collisions are already tested as "must NOT match" in
+// tools/test_matcher.mjs, for matchOwner(). This portal has two Nidhis, two Shwetas, two
+// Tanishas, two Shreyas, two Vidhis, two Ishikas and three people whose local-part
+// starts with "manish". The owner matcher knew that; the auth path contradicted it. One
+// rule, two spellings, and the permissive spelling guarded the front door.
+//
+// A genuine second address for a roster member goes in `emailAliases` — written down,
+// one person at a time. Guessing at identity is not available here.
 
 // v27.3: tightened. The old last-resort rule matched if ANY name part of a roster
 // member appeared anywhere in the owner string, so a task owned by "Nidhi Kalani"
