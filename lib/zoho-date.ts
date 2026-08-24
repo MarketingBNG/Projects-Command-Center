@@ -17,6 +17,9 @@
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/** India is +5:30 and has no DST, so a fixed offset is exact, not an approximation. */
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+
 /**
  * ISO "YYYY-MM-DD" → Zoho "MM-DD-YYYY".
  *
@@ -37,15 +40,38 @@ export function toZohoDate(iso: string | null | undefined): string | null {
 }
 
 /**
- * Zoho "MM-DD-YYYY" → ISO "YYYY-MM-DD", for pre-filling a date input from a task.
- * Anything already ISO is passed straight through; anything else returns '' so the
- * input renders empty rather than showing a date the picker cannot represent.
+ * A Zoho due date in any shape this portal produces → ISO "YYYY-MM-DD", for pre-filling
+ * a date input from a task.
+ *
+ * THE TIMESTAMP CASE IS NOT OPTIONAL. v1 returned "MM-DD-YYYY" and this function
+ * handled exactly that plus a bare ISO day. The board now reads tasks from v3, which
+ * returns a full instant — "2025-07-09T12:30:00.000Z" — and that matched neither branch,
+ * so this returned '' for EVERY dated task. Consequences, both seen on screen: the
+ * detail panel's date input rendered empty, and the panel printed "No due date — this
+ * task sits in the board's No Date column" underneath it, for a task Zoho says is due on
+ * the 9th. A UI that states a date does not exist, because it could not parse the date,
+ * is the worst kind of wrong.
+ *
+ * The instant is converted to its IST CALENDAR DAY, not sliced. Slicing the first ten
+ * characters is right for the 12:30Z stamps this portal happens to use (18:00 IST, same
+ * day) and silently wrong for anything after 18:30 UTC, which lands on the next day in
+ * IST. This is the same rule dueDayNum() in lib/format.ts applies, so the panel and the
+ * board agree about which day a task is due — they must, or the input shows one date
+ * while the Overdue column counts another.
+ *
+ * Anything unrecognisable still returns '' so the input renders empty rather than
+ * showing a date the picker cannot represent.
  */
 export function toIsoDate(raw: string | null | undefined): string {
   const s = String(raw || '').trim();
   if (!s) return '';
-  if (ISO_DAY.test(s)) return s;
-  const m = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (ISO_DAY.test(s)) return s;                      // already a bare ISO day
+  const m = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);     // v1's MM-DD-YYYY
   if (m) return `${m[3]}-${m[1]}-${m[2]}`;
+  // v3's full instant. Parsed, shifted into IST, then read back as a calendar day.
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const t = Date.parse(s);
+    if (!Number.isNaN(t)) return new Date(t + IST_OFFSET_MS).toISOString().slice(0, 10);
+  }
   return '';
 }

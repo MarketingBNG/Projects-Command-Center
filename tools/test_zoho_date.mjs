@@ -43,6 +43,21 @@ eq('null stays empty',        toIsoDate(null), '');
 // A shape the picker cannot represent renders as empty rather than as a wrong date.
 eq('unparseable -> empty',    toIsoDate('31-Aug-2026'), '');
 
+// v3's full instant. This is what the board actually holds now — the sweep stores Zoho
+// v3's end_date verbatim — and until 24 Aug 2026 it matched no branch and returned '',
+// so the detail panel showed an empty date input and printed "No due date" for tasks
+// that plainly had one.
+eq('v3 instant -> IST day',    toIsoDate('2025-07-09T12:30:00.000Z'), '2025-07-09');
+eq('v3 instant, midday',       toIsoDate('2026-08-26T06:30:00.000Z'), '2026-08-26');
+// 19:00 UTC is 00:30 IST the NEXT day. Slicing the first ten characters would answer
+// the 26th; the team works in IST and the board counts the 27th, so this must too.
+eq('after 18:30 UTC rolls over', toIsoDate('2026-08-26T19:00:00.000Z'), '2026-08-27');
+// Exactly 18:30 UTC is midnight IST — the first instant of the next IST day.
+eq('18:30 UTC is the boundary',  toIsoDate('2026-08-26T18:30:00.000Z'), '2026-08-27');
+eq('one ms before the boundary', toIsoDate('2026-08-26T18:29:59.999Z'), '2026-08-26');
+// Still refused: a timestamp prefix that is not a real instant must not be half-parsed.
+eq('bad instant -> empty',     toIsoDate('2026-13-45T99:99:99Z'), '');
+
 console.log('\n=== D. Round trip is lossless for every day of a year ===');
 // The real protection against a swap: if month/day were transposed anywhere, a date
 // like 08-09 would come back as 09-08 and this would fail on the ~342 days where the
