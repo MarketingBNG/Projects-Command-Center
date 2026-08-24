@@ -14,9 +14,11 @@
 // server-side, keep only tasks owned by the roster, and serve that from the store.
 // The browser then makes ZERO Zoho calls and no rate limit is reachable from the UI.
 //
-// Resumable by design. A single sweep is ~120 pages, which would blow both the
-// platform's execution budget and Zoho's rate window in one request. Each call
-// advances PAGES_PER_CHUNK pages and stores a cursor; repeat until complete.
+// Resumable by design. A single sweep is ~158 pages, which would blow both the
+// platform's execution budget and Zoho's rate window in one request. Each call advances
+// as far as it can inside CHUNK_BUDGET_MS, stores a cursor, and returns; repeat until
+// complete. The budget is wall-clock rather than a page count because the 60s platform
+// limit is wall-clock — see the note on PAGES_PER_CHUNK.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
@@ -39,7 +41,31 @@ const DATA_KEY = ROSTER_TASKS_KEY;
 const ACC_KEY = 'roster_sweep:acc:v2';
 const CUR_KEY = 'roster_sweep:cursor:v2';
 const LOCK_KEY = 'roster_sweep:lock';
+// A CEILING, not a target. What actually ends a chunk is the time budget below.
+//
+// 25 pages was tuned on localhost, where a request may run as long as it likes. On
+// Vercel it does not fit: measured 24 Aug 2026, 25 pages takes ~80s against a 60s
+// platform limit, so every chunk was killed mid-flight with a 504 FUNCTION_INVOCATION
+// _TIMEOUT. That is the worst possible failure here — the accumulator is only written
+// AFTER the loop, so a killed chunk discards every page it just fetched, spends the
+// Zoho rate budget for nothing, and leaves the lock held for its full 120s TTL. The
+// sweep could never finish in production, and the board sat on "Building the task
+// index" forever. It looked fine locally, which is exactly why it shipped.
 const PAGES_PER_CHUNK = 25;
+
+/**
+ * Stop fetching and SAVE at this point, whatever page we are on.
+ *
+ * 40s against maxDuration = 60 leaves room for the slowest single page (~5s observed)
+ * plus the three Redis writes that persist progress. The budget is checked before each
+ * fetch, never after, so the chunk returns of its own accord instead of being killed —
+ * the difference between "resume from page 76" and "lose everything since page 51".
+ *
+ * This adapts where a page count cannot: Zoho's per-page latency varies by an order of
+ * magnitude, so any fixed page count is either wasteful on a fast day or fatal on a
+ * slow one.
+ */
+const CHUNK_BUDGET_MS = 40_000;
 
 // 48h, not 24h. The sweep is driven by whichever browser finds the index missing, so
 // the TTL has to be long enough that it never expires in the middle of a working day
@@ -258,7 +284,14 @@ export async function GET(request: NextRequest) {
 
   let page = cursor, scanned = 0, complete = false, fetchError: string | null = null;
 
+  const chunkStart = Date.now();
+  let budgetHit = false;
+
   for (let i = 0; i < PAGES_PER_CHUNK; i++, page++) {
+    // Checked BEFORE the fetch. Everything gathered so far is already in `acc` and is
+    // written below; being killed by the platform instead would throw all of it away.
+    if (Date.now() - chunkStart > CHUNK_BUDGET_MS) { budgetHit = true; break; }
+
     let r = await fetch(pageUrl(page), { headers: authHeaders() });
 
     // v27.29: a failed fetch used to break silently, so the endpoint replied "Chunk
@@ -403,11 +436,15 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     ready: false, complete: false, nextPage: page, resumeWarning: sweepResumeWarning,
     scannedThisChunk: scanned, rosterTasksSoFar: Object.keys(acc).length,
+    // Named so a stalled sweep can be told from a merely time-boxed one in the logs.
+    budgetHit,
     // Say plainly when nothing moved. "Chunk done" on a zero-progress chunk is a
     // success message for a failure.
     stalled, fetchError,
     message: stalled
       ? `NO PROGRESS — ${fetchError || 'the first page returned nothing'}. The cursor did not advance; retry after the rate window clears.`
-      : "Chunk done. Call again with ?sweep=1 to continue. Wait ~2 min between chunks to stay under Zoho's rate window.",
+      : budgetHit
+        ? `Chunk closed on the ${CHUNK_BUDGET_MS / 1000}s time budget at page ${page}, with progress saved. Call again with ?sweep=1.`
+        : "Chunk done. Call again with ?sweep=1 to continue. Wait ~2 min between chunks to stay under Zoho's rate window.",
   }, { status: stalled ? 503 : 200 });
 }

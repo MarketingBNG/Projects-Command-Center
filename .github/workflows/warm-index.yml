@@ -38,9 +38,10 @@ jobs:
             exit 1
           fi
 
-          # MAX_CHUNKS in lib/sweep.ts is 40; a full sweep is ~7. 20 is generous
-          # headroom without letting a wedged sweep spin for the full timeout.
-          for i in $(seq 1 20); do
+          # A chunk is bounded by a 40s time budget, not a page count, so on Vercel it
+          # covers ~12 of the 158 pages: a full sweep is ~14 calls, not the ~7 this
+          # comment used to assume. 20 was cutting it fine; 30 keeps real headroom.
+          for i in $(seq 1 30); do
             body=$(curl -sS --max-time 120 \
               -H "Authorization: Bearer $CRON_SECRET" \
               "$APP_URL/api/roster-tasks?sweep=1") || {
@@ -65,5 +66,5 @@ jobs:
 
           # Never exit 0 here. A sweep that did not finish must fail the run, or a
           # silently-stalled index looks identical to a healthy one.
-          echo "::error::Sweep did not reach ready:true within 20 calls."
+          echo "::error::Sweep did not reach ready:true within 30 calls."
           exit 1

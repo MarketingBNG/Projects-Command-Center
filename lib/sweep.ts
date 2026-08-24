@@ -17,7 +17,10 @@
 
 const CHUNK_PAUSE_MS = 20_000;   // between chunks; well inside Zoho's 2-min window
 const LOCKED_RETRY_MS = 8_000;   // someone else is sweeping — poll for their result
-const MAX_CHUNKS = 40;           // hard stop; a full sweep is ~7
+// Hard stop. A chunk is now bounded by a 40s wall-clock budget rather than 25 pages
+// (see CHUNK_BUDGET_MS in the route), so it covers ~12 pages on Vercel and a full
+// 158-page sweep is ~14 passes, not ~7. 40 keeps roughly 3x headroom for a slow day.
+const MAX_CHUNKS = 40;
 
 export interface SweepProgress {
   /** 1-based chunk number this client has attempted. */
