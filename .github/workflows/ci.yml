@@ -16,9 +16,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # NOT node-version-file: .nvmrc. That pins Node 20, and every CI run since this
+      # workflow was added has failed on it — 12 for 12, all with
+      # ERR_UNKNOWN_FILE_EXTENSION ".ts". The suites in tools/ import lib/*.ts directly
+      # and rely on Node's native type stripping, which arrived in 22.6 and is on by
+      # default from 22.18. So the checks this workflow exists to make load-bearing have
+      # never actually run, and a push that broke a test went red for the wrong reason
+      # and got ignored.
+      #
+      # Pinned here rather than in .nvmrc on purpose: .nvmrc also sets the Vercel build
+      # runtime, and changing what serves the live app is a separate decision from making
+      # the tests executable. Node 20 left maintenance in April 2026 and that bump is
+      # worth doing — deliberately, not as a side effect of fixing CI.
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version: 22
           cache: npm
 
       # npm ci, not npm install: installs exactly the lockfile and fails if
