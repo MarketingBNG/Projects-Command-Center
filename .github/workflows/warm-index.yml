@@ -119,11 +119,20 @@ jobs:
               exit 0
             fi
 
+            # locked means SOMETHING ELSE is sweeping — and since the route began
+            # continuing itself, that something is almost always a self-chained chunk
+            # that needs no help. Waiting here is how run 32889856389 failed: the
+            # trigger hit a deployment that predated the chaining code, this loop took
+            # over, Vercel finished deploying mid-run, and the two drivers then fought
+            # over the lock until the loop exhausted its 30 calls — while the sweep it
+            # was waiting on advanced from page 35 to 66 perfectly well. A red run for a
+            # sweep that was working is worse than no check at all.
             if [ "$locked" = "true" ]; then
-              echo "call $i: another sweep holds the lock; waiting"
-            else
-              echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
+              echo "call $i: another sweep holds the lock and is driving itself. Exiting."
+              exit 0
             fi
+
+            echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
             sleep 20
           done
 
