@@ -14,13 +14,31 @@ name: Warm task index
 # 09:00 still showed as open at 18:00. Zoho's portal task endpoint accepts no "modified
 # since" filter and no sort order (probed 24 Aug 2026: the params it recognises are
 # silently ignored and the rest 400), so there is no incremental refresh to reach for —
-# every refresh is all 158 pages or nothing. Sweeping more often is therefore the only
-# lever short of webhooks, and it is well within budget: ~158 calls per sweep against
-# Zoho's ceiling of 100 requests per 2 minutes.
+# every refresh is all 158 pages or nothing.
 #
-# Worst-case staleness is now ~45 min (30-min cadence plus the ~12 min a sweep takes),
-# down from ~12 h. True real-time needs Zoho webhooks pushing single-task updates; that
-# is deliberately not built yet.
+# WHAT THIS JOB COSTS, and why it stopped waiting (26 Aug 2026).
+#
+# This used to drive the whole sweep: fourteen curls with a 20s sleep between them, so
+# the runner sat here for ~13 minutes per sweep doing nothing but waiting on Vercel.
+# GitHub bills wall-clock, and measured over 24 runs a day that was ~320 minutes a DAY —
+# about 9,600 a month against the 2,000 a private repo gets on the Free plan. The sweep
+# would have run for six days and then gone dark for the rest of every month, which is a
+# worse failure than the staleness it was built to fix and would have looked like a
+# frozen board with nothing in the logs.
+#
+# The route now continues itself (see continueSweep in app/api/roster-tasks/route.ts), so
+# one call completes all fourteen chunks with no runner attached. This job therefore
+# TRIGGERS and EXITS: verified 26 Aug 2026, one trigger produced 12 chained chunks, 158
+# pages, 6,801 tasks. A run is now ~1 minute instead of ~13, so the 30-minute cadence
+# costs roughly 1,440 minutes a month and fits inside the free allowance.
+#
+# The polling loop below is KEPT as the fallback. If the platform ever drops the
+# self-call — the response has already been sent, so nothing else would notice — the
+# route answers chaining:false and this job drives the sweep the old way. Slower and
+# dearer, but never broken.
+#
+# Worst-case staleness is ~45 min (30-min cadence plus the ~13 min a sweep takes).
+# True real-time needs Zoho webhooks pushing single-task updates; not built yet.
 #
 # Authentication is the CRON_SECRET shared key — see isKeyedCaller() in the route.
 
@@ -54,9 +72,38 @@ jobs:
             exit 1
           fi
 
-          # A chunk is bounded by a 40s time budget, not a page count, so on Vercel it
-          # covers ~12 of the 158 pages: a full sweep is ~14 calls, not the ~7 this
-          # comment used to assume. 20 was cutting it fine; 30 keeps real headroom.
+          # THE TRIGGER. One call, then read what the route says it is doing.
+          #   ready:true    -> the index was already fresh; nothing to do.
+          #   chaining:true -> the route is continuing itself. Leave it to it and exit.
+          # Either way the runner stops here, which is the whole point.
+          first=$(curl -sS --max-time 120             -H "Authorization: Bearer $CRON_SECRET"             "$APP_URL/api/roster-tasks?sweep=1") || {
+              echo "::error::the trigger call failed"; exit 1; }
+
+          if [ "$(printf '%s' "$first" | jq -r '.ready // false')" = "true" ]; then
+            printf '%s' "$first" | jq -c '.counts'
+            echo "Index already complete on the first call."
+            exit 0
+          fi
+
+          if [ "$(printf '%s' "$first" | jq -r '.chaining // false')" = "true" ]; then
+            echo "Chunk done at page $(printf '%s' "$first" | jq -r '.nextPage // "?"'); the route is continuing itself. Exiting."
+            exit 0
+          fi
+
+          # locked:true means a sweep started by an earlier trigger — or by a browser —
+          # is still running, and IT is the one carrying the chain. Waiting for it would
+          # put the runner back to sitting for 13 minutes, which is what this change
+          # exists to stop. The concurrency group already keeps two runs from overlapping;
+          # this keeps one run from shadowing a sweep that is already in hand.
+          if [ "$(printf '%s' "$first" | jq -r '.locked // false')" = "true" ]; then
+            echo "Another sweep already holds the lock; it is driving itself. Exiting."
+            exit 0
+          fi
+
+          echo "::warning::the route is not self-continuing (chaining:false) — driving the sweep from here instead."
+
+          # FALLBACK ONLY. A chunk is bounded by a 40s time budget, not a page count, so
+          # on Vercel it covers ~12 of the 158 pages: a full sweep is ~14 calls.
           for i in $(seq 1 30); do
             body=$(curl -sS --max-time 120 \
               -H "Authorization: Bearer $CRON_SECRET" \

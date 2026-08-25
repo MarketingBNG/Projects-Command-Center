@@ -20,7 +20,7 @@
 // complete. The budget is wall-clock rather than a page count because the 60s platform
 // limit is wall-clock — see the note on PAGES_PER_CHUNK.
 
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { ROSTER_TASKS_KEY, ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
 import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
@@ -90,6 +90,64 @@ function isKeyedCaller(request: NextRequest): boolean {
   if (!secret) return false;
   const header = request.headers.get('authorization') || '';
   return header === `Bearer ${secret}` || request.headers.get('x-cron-key') === secret;
+}
+
+// ── SELF-CONTINUATION ─────────────────────────────────────────────────────────
+// A full sweep is ~14 chunks, and each chunk is one request that returns as soon as it
+// hits its 40s budget. Something has to call the endpoint again, fourteen times.
+//
+// That something used to be the GitHub Actions runner in warm-index.yml: fourteen curls
+// with a 20s sleep between them, so the job sat there for ~13 minutes doing nothing but
+// waiting. GitHub bills wall-clock, so a 30-minute cadence cost ~14,400 minutes a month
+// against a 2,000-minute allowance on the Free plan — the sweep would have gone dark for
+// three weeks of every month.
+//
+// The waiting does not need a runner. A chunk can start the next chunk itself, and then
+// one trigger completes the whole sweep. The driver's fourteen calls become one, and the
+// billed 13 minutes become about one.
+//
+// `after()` is Next's supported way to do work once the response has been sent — a bare
+// un-awaited fetch is liable to be cut off when the function returns, which is exactly
+// the failure this needs to avoid.
+//
+// FOUR GUARDS, because a route that calls itself is a route that can loop forever
+// against Zoho's ~100-request/2-minute budget:
+//   1. keyed callers only. A browser-driven sweep keeps polling as it always did — a
+//      page load must not be able to spawn a background chain.
+//   2. a chain counter in the query string, hard-capped. Fourteen chunks is a normal
+//      sweep; MAX_CHAIN is double that and then it stops, whatever it thinks it needs.
+//   3. never chain after a failure or a zero-progress chunk. A stalled sweep that
+//      re-invokes itself is a rate-limit loop with no exit.
+//   4. a pause before the next call, so the chain paces itself rather than sprinting
+//      through Zoho's window.
+//
+// warm-index.yml keeps its loop. If the chain works the runner's first call already
+// finds ready:true and exits in a second; if the platform drops the self-call, the loop
+// finishes the sweep exactly as it does today. This cannot be worse than the status quo.
+const MAX_CHAIN = 30;
+const CHAIN_PAUSE_MS = 5_000;
+
+function continueSweep(request: NextRequest, chain: number) {
+  const secret = (process.env.CRON_SECRET || '').trim();
+  if (!secret) return;                       // nothing to authenticate the next hop with
+  const next = new URL(request.url);
+  next.searchParams.set('sweep', '1');
+  next.searchParams.set('chain', String(chain + 1));
+  after(async () => {
+    await new Promise((r) => setTimeout(r, CHAIN_PAUSE_MS));
+    try {
+      const r = await fetch(next.toString(), {
+        headers: { Authorization: `Bearer ${secret}` },
+        cache: 'no-store',
+      });
+      console.log(`[RosterSweep] chain ${chain + 1} -> HTTP ${r.status}`);
+    } catch (e) {
+      // Swallowed deliberately. The chain is an optimisation; warm-index.yml is still
+      // driving and will finish the sweep. A throw here would only fail a response that
+      // has already been sent.
+      console.log(`[RosterSweep] chain ${chain + 1} failed: ${(e as Error).message}`);
+    }
+  });
 }
 
 export async function GET(request: NextRequest) {
@@ -186,8 +244,14 @@ export async function GET(request: NextRequest) {
     const cur = await kvGet(CUR_KEY);
     return NextResponse.json({
       ready: false, complete: false, locked: true,
+      // Said explicitly: THIS call is not chaining, but the sweep holding the lock is
+      // carrying its own chain, so the caller should stand down rather than start
+      // driving. Without this the field is simply absent here, and warm-index.yml read
+      // an absent `chaining` as false and fell back to polling for thirteen minutes
+      // against a sweep that needed no help.
+      chaining: false, heldByAnother: true,
       progress: cur ? JSON.parse(cur) : null,
-      message: 'Another sweep is already running. Wait a few seconds and call again.',
+      message: 'Another sweep is already running and is continuing itself. Nothing to do.',
     }, { status: 202 });
   }
 
@@ -320,6 +384,13 @@ export async function GET(request: NextRequest) {
   // was closed mid-sweep.
   await kvDelete(LOCK_KEY);
   const stalled = scanned === 0;
+
+  // Guards 1-3. `chain` is absent on the trigger call, so the first chunk starts the
+  // chain at 1 and each hop increments it.
+  const chain = Number(url.searchParams.get('chain') || '0');
+  const chaining = keyed && !stalled && !fetchError && chain < MAX_CHAIN;
+  if (chaining) continueSweep(request, chain);
+
   return NextResponse.json({
     ready: false, complete: false, nextPage: page, resumeWarning: sweepResumeWarning,
     scannedThisChunk: scanned, rosterTasksSoFar: Object.keys(acc).length,
@@ -328,6 +399,9 @@ export async function GET(request: NextRequest) {
     // Say plainly when nothing moved. "Chunk done" on a zero-progress chunk is a
     // success message for a failure.
     stalled, fetchError,
+    // Reported so a caller can tell whether it still needs to poll, and so a broken
+    // chain is visible in the response rather than only in the logs.
+    chaining, chain,
     message: stalled
       ? `NO PROGRESS — ${fetchError || 'the first page returned nothing'}. The cursor did not advance; retry after the rate window clears.`
       : budgetHit
