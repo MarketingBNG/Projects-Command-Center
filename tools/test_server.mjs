@@ -12,7 +12,8 @@
 //     identical before, which is why the original outage was undiagnosable.
 
 import { scopeTimelogPayload } from '../lib/timelog-scope.ts';
-import { ALL_ROSTER, canWrite, isFullAccess, WRITE_ROLES } from '../lib/roles.ts';
+import { taskOwnerEmails } from '../lib/task-scope.ts';
+import { ALL_ROSTER, canWrite, isFullAccess, matchOwner, WRITE_ROLES } from '../lib/roles.ts';
 import { doRefresh, lastRefreshError } from '../lib/zoho.ts';
 import { cacheKey, staleKey, isRateLimited, retryAfterSeconds, MAX_RETRY_AFTER } from '../lib/cache.ts';
 
@@ -222,6 +223,53 @@ t('missing credentials are refused',  await doRefresh('r', '', '') === null);
 t('...and records no_client_credentials', lastRefreshError() === 'no_client_credentials');
 
 globalThis.fetch = realFetch;
+
+// ── E. The swept owner shape — how a manager's reorder went silently missing ──
+// The swept record spells its owners { z, e, n, w } (lib/swept-task.ts), NOT
+// { email, name }. api/priority-order read them with matchOwner(), which knows only
+// the Zoho spelling, so every owner resolved to null, the manager allow-set came out
+// empty, and the whole drag payload was dropped behind a 200. These two assertions
+// pin both halves: what the reader must accept, and why the other reader cannot.
+console.log('\n=== E. Swept owner records are read by email, not by matchOwner ===');
+const sweptRow = { id: '9', oe: 'megha.j@usaindiacfo.com', owners: [
+  { z: '1', e: 'megha.j@usaindiacfo.com', n: 'Megha Jain', w: '' },
+  { z: '2', e: 'shreya@usaindiacfo.com',  n: 'Shreya Jain', w: '' },
+] };
+eq('taskOwnerEmails reads owners[].e and oe', taskOwnerEmails(sweptRow).sort(),
+   ['megha.j@usaindiacfo.com', 'megha.j@usaindiacfo.com', 'shreya@usaindiacfo.com']);
+t('matchOwner cannot read a swept owner — it is the wrong spelling',
+  matchOwner(sweptRow.owners[0]) === null);
+
+// -- F. No $transaction anywhere -- the adapter rejects every one --------------
+// PrismaNeonHttpAdapter.startTransaction() is `return Promise.reject(new Error(
+// "Transactions are not supported in HTTP mode"))`. It is unconditional: not a
+// capability probe, not a fallback to sequential statements. DATABASE_URL here is a
+// plain postgres:// string, so that IS the runtime adapter, and any $transaction throws
+// on its first call in production.
+//
+// This is a grep, and a grep is the right shape for it. lib/prisma.ts had the constraint
+// written down in a comment and lib/leave.ts opened a transaction anyway -- the leave
+// editor then answered 503 to every save, in BOTH stores, for as long as that stood. A
+// comment cannot fail a build. This can.
+console.log('\n=== F. Nothing calls $transaction (the HTTP adapter rejects them) ===');
+{
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const offenders = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir)) {
+      if (e === 'node_modules' || e === 'generated' || e === '.next' || e === '.git') continue;
+      const full = join(dir, e);
+      if (statSync(full).isDirectory()) { walk(full); continue; }
+      if (!/\.(ts|tsx|mjs)$/.test(e)) continue;
+      // lib/prisma.ts and this file NAME the banned call in order to explain the ban.
+      if (/prisma\.ts$|test_server\.mjs$/.test(full)) continue;
+      if (/\$transaction\s*\(/.test(readFileSync(full, 'utf8'))) offenders.push(full);
+    }
+  };
+  for (const d of ['lib', 'app', 'tools', 'components']) walk(d);
+  eq('no source file opens a $transaction', offenders, []);
+}
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

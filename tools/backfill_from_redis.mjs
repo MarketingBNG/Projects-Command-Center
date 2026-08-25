@@ -48,10 +48,16 @@ for (const L of Array.isArray(leave) ? leave : []) {
 }
 
 if (clean.length) {
-  await db.$transaction([
-    db.leaveEntry.deleteMany({}),
-    db.leaveEntry.createMany({ data: clean }),
-  ]);
+  // Insert first, then delete what was there before, BY ID. Not a $transaction: the
+  // runtime adapter for a postgres:// URL is PrismaNeonHttp, and its startTransaction()
+  // rejects every call ("Transactions are not supported in HTTP mode"), so the
+  // transactional form threw before writing a single row. Same ordering and the same
+  // reasoning as writeLeave() in lib/leave.ts — the intermediate state is a superset,
+  // never the empty list.
+  const existing = await db.leaveEntry.findMany({ select: { id: true } });
+  await db.leaveEntry.createMany({ data: clean });
+  const staleIds = existing.map((r) => r.id);
+  if (staleIds.length) await db.leaveEntry.deleteMany({ where: { id: { in: staleIds } } });
 }
 console.log(`Leave:  ${clean.length} rows written.`);
 

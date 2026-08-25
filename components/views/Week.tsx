@@ -20,11 +20,12 @@
 // because drag does not work on touch and is not keyboard accessible. That applied to
 // status too, so the day view was always the accessible path to the same tasks.
 
-import { TaskRow } from '../TaskTable';
+import { TaskRow, ttCols } from '../TaskTable';
 import { CountPill, Spacer, Avatar } from '@/components/ui/layout';
 import { ActionButton } from '@/components/ui/action';
 import { useStore } from '@/lib/store';
 import { avatarProps, parseDate, progColor, todayDate } from '@/lib/format';
+import { weekWorkingSet } from '@/lib/tasks';
 import type { Task } from '@/lib/types';
 
 const COLS = [
@@ -41,7 +42,9 @@ export default function Week({
   onOpen: (id: string) => void;
 }) {
   const { state, dispatch } = useStore();
-  const tasks = tracked.filter((t) => isThisWeekish(t));
+  // weekWorkingSet, not a private predicate — the sidebar badge counts the same
+  // function now, so the tab and the view it opens report one number.
+  const tasks = weekWorkingSet(tracked);
 
   return (
     <div>
@@ -68,17 +71,6 @@ export default function Week({
         : <Kanban tasks={tasks} onOpen={onOpen} />}
     </div>
   );
-}
-
-/** Due this week, OR started but unfinished — same rule the old view used. */
-function isThisWeekish(t: Task): boolean {
-  const d = parseDate(t.dueDate);
-  if (d) {
-    d.setHours(0, 0, 0, 0);
-    const from = todayDate(); const to = todayDate(); to.setDate(to.getDate() + 7);
-    if (d >= from && d <= to) return true;
-  }
-  return t.progress > 0 && t.progress < 100;
 }
 
 function Kanban({
@@ -189,6 +181,12 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
 
   const noDue = tasks.filter((t) => !t.dueDate && t.status !== 'done' && t.progress < 100);
 
+  // Computed ONCE over every task on screen, not per day. These rows are visually a
+  // single table split by day heading, so a day whose tasks happen to be all unflagged
+  // must not drop a column the day above it is still showing — the two would be one
+  // pixel-misaligned grid.
+  const layout = ttCols([...days.flatMap((d) => d.tasks), ...noDue]);
+
   return (
     <>
       {days.map((day) => (
@@ -204,7 +202,7 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
           </div>
           {day.tasks.length ? (
             <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
-              <div>{day.tasks.map((t) => <TaskRow key={t.zohoTaskId} t={t} cols="cols5" onOpen={onOpen} />)}</div>
+              <div>{day.tasks.map((t) => <TaskRow key={t.zohoTaskId} t={t} layout={layout} onOpen={onOpen} />)}</div>
             </div>
           ) : (
             <div className="py-1.5 text-[12px] italic text-[var(--text3)]">No tasks scheduled</div>
@@ -221,7 +219,7 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
             <DayCount>{noDue.length}</DayCount>
           </div>
           <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
-            <div>{noDue.map((t) => <TaskRow key={t.zohoTaskId} t={t} cols="cols5" onOpen={onOpen} />)}</div>
+            <div>{noDue.map((t) => <TaskRow key={t.zohoTaskId} t={t} layout={layout} onOpen={onOpen} />)}</div>
           </div>
         </div>
       )}

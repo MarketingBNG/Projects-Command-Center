@@ -8,7 +8,7 @@ import Clock from './Clock';
 import { ActionButton } from '@/components/ui/action';
 import { freshnessDisplay } from '@/lib/freshness';
 import { useStore } from '@/lib/store';
-import { getDisplayLabel, isFullAccess } from '@/lib/roles';
+import { getTabsForRole, isFullAccess } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
 
 export type SyncState = 'ok' | 'warn' | 'fail';
@@ -30,13 +30,18 @@ export default function Topbar({
   const { state, dispatch } = useStore();
   const full = isFullAccess(user.role);
 
-  const tabLabels: Record<string, string> = {
-    mywork: 'My Work',
-    today: 'Today', tomorrow: 'Tomorrow', week: 'This Week',
-    overdue: 'Pending & Overdue',
-    alerts: getDisplayLabel(user.role, user.name, 'alertsTab') || 'Alerts',
-    all: 'All Tasks', undated: 'No Due Date',
-  };
+  // The title comes from getTabsForRole — the SAME list the sidebar builds its nav
+  // from — rather than a hand-written map beside it. The map had no entry for `board`,
+  // `active` or `stalled`, so all three fell through to the generic 'Tasks' fallback and
+  // the Board's header read "Tasks" while the sidebar row beside it read "Board". A
+  // second spelling of a list of tab names is the same mistake as a second spelling of a
+  // status rule (see normStat in lib/format.ts); the fallback below now only fires for a
+  // tab id that does not exist at all.
+  //
+  // getTabsForRole already applies the per-role label — Partner Alerts is "Partner
+  // Alerts" for a partner and something else for a manager — which is what the
+  // getDisplayLabel call here used to do for that one tab, and only that one.
+  const tab = getTabsForRole(user.role, user.name).find((t) => t.id === state.activeTab);
 
   // v27.55 — one honest clock. While a sweep is running (`sync` is 'warn'/'fail') the
   // caller's own message wins, because it is reporting live progress. Otherwise the pill
@@ -60,7 +65,7 @@ export default function Topbar({
     <div id="topbar" className="flex min-h-[52px] flex-shrink-0 flex-wrap items-center gap-2.5
       border-b border-[var(--border)] bg-[var(--bg2)] px-5">
       <div>
-        <div className="text-[15px] font-semibold text-[var(--text)]">{tabLabels[state.activeTab] || 'Tasks'}</div>
+        <div className="text-[15px] font-semibold text-[var(--text)]">{tab?.label || 'Tasks'}</div>
         <div className="text-[11px] text-[var(--text3)]" id="tb-sub">{subtitle}</div>
       </div>
       <div className="flex-1" />

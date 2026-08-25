@@ -44,9 +44,29 @@ export async function readLeave(): Promise<LeaveRow[]> {
 
 /**
  * Replace the whole list. The editor submits every row, so this is a replace and not a
- * merge — and the delete plus the insert are ONE edit, hence the transaction: a crash
- * between them would leave the list empty, which is exactly the state that makes the
+ * merge, and the delete plus the insert are ONE edit — the list must never be observable
+ * as empty in between, because an empty leave list is exactly what makes the no-log
  * alert accuse someone who was off.
+ *
+ * IT IS NOT A $transaction, AND MUST NOT BECOME ONE AGAIN. It was, and the transaction
+ * was the bug: the runtime adapter for a plain `postgres://` URL is PrismaNeonHttp,
+ * whose startTransaction() rejects unconditionally with "Transactions are not supported
+ * in HTTP mode". So the try below caught on EVERY call, writeLeave returned false
+ * before it reached the Redis mirror, and the leave editor answered 503 every single
+ * time — the list could not be saved at all, in either store. lib/prisma.ts had already
+ * written down the constraint ("it cannot do transactions — fine today, since nothing
+ * here opens one"); this file then opened one. The failure was total and it was silent
+ * to everyone except the one partner pressing Save.
+ *
+ * INSERT FIRST, DELETE THE OLD ROWS SECOND. That ordering is what replaces the
+ * transaction's guarantee with the half of it that actually matters here. The window
+ * between the two statements holds old ∪ new — a SUPERSET, never the empty set. A
+ * superset over-exempts, briefly, and says so by returning false; an empty list names
+ * people who were on leave. Given the choice of which way to fail, this feature has
+ * exactly one answer.
+ *
+ * Old rows are targeted BY ID, captured before the insert, so a concurrent editor's rows
+ * are never deleted by this call's cleanup.
  *
  * @returns false when the database rejected the write. The caller MUST surface that:
  *   a person just pressed Save on a list they can see, and telling them it worked when
@@ -56,13 +76,20 @@ export async function writeLeave(rows: LeaveRow[]): Promise<boolean> {
   const db = prisma();
   if (db) {
     try {
-      await db.$transaction([
-        db.leaveEntry.deleteMany({}),
-        db.leaveEntry.createMany({
+      const existing = await db.leaveEntry.findMany({ select: { id: true } });
+      if (rows.length) {
+        await db.leaveEntry.createMany({
           data: rows.map((L) => ({ email: L.email, fromDay: L.from, toDay: L.to, reason: L.reason })),
-        }),
-      ]);
+        });
+      }
+      const staleIds = existing.map((r) => r.id);
+      if (staleIds.length) {
+        await db.leaveEntry.deleteMany({ where: { id: { in: staleIds } } });
+      }
     } catch (e) {
+      // Reported, not swallowed. Whichever statement failed, the stored list is either
+      // unchanged or a superset — both are safe to read, and neither is what the person
+      // asked for, so they are told to try again rather than shown a success.
       console.error('[Leave] DB write FAILED:', (e as Error).message);
       return false;
     }

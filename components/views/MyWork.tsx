@@ -86,7 +86,13 @@ export default function MyWork({
 
   return (
     <div>
-      <SectionHeader title="My Work" count={own.length} />
+      {/* "My Work" is already the topbar title two lines above this, so repeating it
+          verbatim spent the widest heading on screen saying nothing new. The heading
+          that earns the space is the one naming what the count counts: this pill is
+          every open task assigned to the viewer, while the sidebar badge beside it is
+          the narrower "overdue or due today" (see VIEW_COUNT_HINT in lib/tasks.ts).
+          Two different numbers under one word was the whole confusion. */}
+      <SectionHeader title="Assigned to me" count={own.length} />
 
       <StatsRow>
         <StatCard label="My Overdue" value={own.filter((t) => isOverdue(t.dueDate, t.progress)).length} tone="c-red" />

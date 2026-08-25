@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { canWrite } from '@/lib/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,11 +14,31 @@ export async function POST(request: NextRequest) {
   const session = await getSession();
   if (!session?.user?.email) return NextResponse.json({ ok: false, error: 'SESSION_EXPIRED' }, { status: 401 });
 
+  // The SAME gate as the write this announces. It was session-only, which made this the
+  // one outbound-messaging path in the app that a read-only member could reach: every
+  // field of the Cliq message is caller-supplied, so a member who cannot flag a task in
+  // Zoho at all could still post arbitrary text into the firm's channel with their own
+  // verified name on it — and the only honest reading of "flagged by X" is that X had the
+  // rights to flag it. Announcing an action must not be easier than performing it.
+  if (!canWrite(session.user.role)) {
+    return NextResponse.json({ ok: false, error: 'FORBIDDEN' }, { status: 403 });
+  }
+
   const webhook = process.env.CLIQ_WEBHOOK_URL;
   if (!webhook) return NextResponse.json({ ok: true, sent: false, reason: 'CLIQ_WEBHOOK_URL not configured' });
 
   try {
-    const { taskName, project, owner, due, urgent } = await request.json();
+    const body = await request.json();
+    // Bounded, and newlines stripped. These are task / client / owner names off a card,
+    // not a message composer: left raw, one field could inject extra lines into the Cliq
+    // post and forge what reads as a second notification under the actor's name.
+    const clean = (v: unknown, max: number) =>
+      String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
+    const taskName = clean(body.taskName, 200) || '(unnamed task)';
+    const project = clean(body.project, 120);
+    const owner = clean(body.owner, 120);
+    const due = clean(body.due, 40);
+    const urgent = !!body.urgent;
     const actor = session.user.name || 'A partner';
     const text = urgent
       ? `🔴 *URGENT* — flagged by ${actor}\n*${taskName}*\nOwner: ${owner || '—'} · Client: ${project || '—'} · Due: ${due || 'no due date'}`

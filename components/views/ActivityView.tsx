@@ -6,6 +6,7 @@
 // carry no due date at all, so "due today" shows nothing under every name while people
 // are demonstrably working.
 
+import { useState } from 'react';
 import { avatarProps, fmtDate, statClass, statLabel } from '@/lib/format';
 import {
   MemberCard, MemberCardHeader, MemberCardBody, TeamGrid,
@@ -23,8 +24,22 @@ export default function ActivityView({
   kind: 'active' | 'stalled'; tracked: Task[]; onOpen: (id: string) => void;
 }) {
   const now = Date.now();
-  const list = kind === 'active' ? activeNowTasks(tracked, now) : stalledTasks(tracked, 14, now);
-  const title = kind === 'active' ? 'Active Now' : 'Gone Quiet (14d+)';
+  // ── SEVERITY, BECAUSE 2,012 IS NOT A SIGNAL ─────────────────────────────────
+  // Measured on the live index: 2,012 of 2,266 open tasks have gone untouched for 14
+  // days or more. A badge reading 2,012 is not an alert, it is wallpaper — nobody opens
+  // a list of two thousand things to decide what to do next, so the whole view was
+  // being ignored, which is worse than not having it.
+  //
+  // The threshold is the view's, not the badge's, so the sidebar keeps counting 14d+ (it
+  // is what the tab is called) while the view lets someone stand further back. 90 days
+  // is the default because that is where "quiet" stops being a scheduling artifact and
+  // starts being a client who has not heard from us in a quarter.
+  const [days, setDays] = useState(kind === 'stalled' ? 90 : 14);
+  const list = kind === 'active' ? activeNowTasks(tracked, now) : stalledTasks(tracked, days, now);
+  const title = kind === 'active' ? 'Active Now' : `Gone Quiet (${days}d+)`;
+  const buckets = kind === 'stalled'
+    ? [14, 30, 60, 90].map((d) => ({ d, n: stalledTasks(tracked, d, now).length }))
+    : [];
 
   if (!list.length) {
     // "Nothing found" and "the data is stale" look identical on screen, so the empty
@@ -35,6 +50,7 @@ export default function ActivityView({
     return (
       <div>
         <SectionHeader title={title} count={0} />
+        {kind === 'stalled' && <QuietBuckets buckets={buckets} days={days} onPick={setDays} />}
         <Empty
           icon={kind === 'active' ? '🌙' : '✅'}
           title={kind === 'active' ? 'No recent activity' : 'Nothing stalled'}
@@ -65,6 +81,7 @@ export default function ActivityView({
   return (
     <div>
       <SectionHeader title={title} count={sorted.length} />
+      {kind === 'stalled' && <QuietBuckets buckets={buckets} days={days} onPick={setDays} />}
 
       {/* Only the 3px left edge varies by kind, so it is a conditional utility rather
           than the inline style object this used to build. */}
@@ -73,7 +90,7 @@ export default function ActivityView({
         kind === 'active' ? 'border-l-[var(--green)]' : 'border-l-[var(--red)]'}`}>
         {kind === 'active'
           ? `Work with evidence of activity — In Progress, touched in the last 3 days, or with time logged. Independent of due dates, because ${undatedPct}% of open tasks here have none.`
-          : 'Open tasks nobody has touched in over 14 days, oldest first. These are the engagements that go quiet without anyone noticing.'}
+          : `Open tasks nobody has touched in over ${days} days, oldest first. These are the engagements that go quiet without anyone noticing.`}
       </div>
 
       <TeamGrid>
@@ -145,6 +162,39 @@ export default function ActivityView({
           );
         })}
       </TeamGrid>
+    </div>
+  );
+}
+
+/**
+ * The severity switcher. Every bucket carries its own count, so the shape of the problem
+ * is visible before anything is clicked — "2,012 at 14 days, 604 at 90" is the sentence
+ * a single number could never say.
+ */
+function QuietBuckets({ buckets, days, onPick }: {
+  buckets: { d: number; n: number }[];
+  days: number;
+  onPick: (d: number) => void;
+}) {
+  return (
+    <div className="mb-[14px] flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-[11px] text-[var(--text3)]">Untouched for</span>
+      {buckets.map((b) => (
+        <button
+          key={b.d}
+          type="button"
+          onClick={() => onPick(b.d)}
+          className={`flex cursor-pointer appearance-none items-center gap-1.5
+            rounded-[var(--radius)] border px-2.5 py-1 text-[12px] font-semibold
+            transition-colors ${
+            b.d === days
+              ? 'border-[rgba(239,68,68,.35)] bg-[rgba(239,68,68,.12)] text-[var(--red)]'
+              : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)] hover:bg-[var(--bg3)] hover:text-[var(--text)]'}`}
+        >
+          {b.d}d+
+          <span className={b.d === days ? '' : 'text-[var(--text3)]'}>{b.n}</span>
+        </button>
+      ))}
     </div>
   );
 }

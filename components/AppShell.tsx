@@ -26,9 +26,13 @@ import { isPushPending, loadPriorityOrder } from '@/lib/priority-client';
 import { applyPending, type PendingMap } from '@/lib/reschedule';
 import { useToast } from './Toast';
 import { useStore } from '@/lib/store';
-import { canWrite, getTrackedTasks, isFullAccess } from '@/lib/roles';
-import { getAlertTasks } from '@/lib/tasks';
-import { fmtDate, normStat } from '@/lib/format';
+import { canWrite, getOwnTasks, getTrackedTasks, isFullAccess } from '@/lib/roles';
+import { getAlertTasks, viewCounts, zohoTaskUrl } from '@/lib/tasks';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import CommandPalette from './CommandPalette';
+import WhatChanged from './WhatChanged';
+import { FADE, when } from '@/lib/motion';
+import { decodeEntities, fmtDate, normStat } from '@/lib/format';
 import { loadSettings, readTaskCache, writeTaskCache } from '@/lib/client-cache';
 import { runSweep, type SweepProgress } from '@/lib/sweep';
 import { BOARD_REFRESH_TRIGGER_MS } from '@/lib/freshness';
@@ -44,6 +48,10 @@ const PORTAL = 'bngadvisorsprivateltd';
 
 export default function AppShell({ user }: { user: CurrentUser }) {
   const { state, dispatch } = useStore();
+  // Every animation in this file is gated on it: tools/visual/shoot.mjs runs the browser
+  // with reducedMotion 'reduce', so an ungated transition caught mid-flight lands in the
+  // screenshot and reads as a regression on every run.
+  const still = useReducedMotion();
   const toast = useToast();
   const [sync, setSync] = useState<SyncState>('warn');
   const [syncText, setSyncText] = useState('Syncing…');
@@ -63,6 +71,8 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   const [taskModal, setTaskModal] = useState(false);
   const [requestModal, setRequestModal] = useState(false);
   const [reschedule, setReschedule] = useState<{ task: Task; iso: string } | null>(null);
+  /** Progress of a running bulk write, so the bar can say "7 of 20" instead of freezing. */
+  const [bulkBusy, setBulkBusy] = useState<{ done: number; total: number } | null>(null);
   const [requestsModal, setRequestsModal] = useState(false);
   const [requestCount, setRequestCount] = useState(0);
   // Set when a leader clicks "Create task" on a member's request: seeds the Add-Task
@@ -297,7 +307,15 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     return state.tasks.map((t) => {
       const m = projectMeta[String(t.zohoProjectId)];
       if (!m) return t;
-      return { ...t, account: m.c || t.account, service: m.s || '', engPartner: m.p || '' };
+      // Decoded here as well as in fromSwept: these three come from the CRM via
+      // /api/projects/meta, not from the swept record, so they are a second source of
+      // the same encoded-name problem.
+      return {
+        ...t,
+        account: m.c ? decodeEntities(m.c) : t.account,
+        service: decodeEntities(m.s),
+        engPartner: decodeEntities(m.p),
+      };
     });
   }, [state.tasks, projectMeta]);
 
@@ -312,7 +330,26 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     ? joined.find((t) => t.zohoTaskId === state.selectedTaskId) || null
     : null;
 
-  const subtitle = state.tasks.length ? `${tracked.length} tasks in view` : 'Loading…';
+  // "N tasks in view" was the size of the whole tracked set, printed under every view
+  // whatever that view showed — 2,274 above a Board whose own header line said 123, and
+  // above My Work's 23. The count of the view someone is actually looking at, and the
+  // total, are both worth knowing; they are not the same number and the subtitle used to
+  // claim the total was the one on screen.
+  //
+  // viewCounts is the shared definition (lib/tasks.ts) the sidebar badges come from, so
+  // the topbar can no longer disagree with the badge on the row that is highlighted.
+  const ownForCounts = useMemo(() => getOwnTasks(tracked, user), [tracked, user]);
+  const counts = useMemo(
+    () => viewCounts(tracked, ownForCounts, { alertCount, boardFilter: state.boardFilter, user }),
+    [tracked, ownForCounts, alertCount, state.boardFilter, user]);
+  const inView = counts[state.activeTab];
+  const subtitle = !state.tasks.length
+    ? 'Loading…'
+    // On All Tasks the two numbers are the same number, and "2274 in this view · 2274
+    // tracked" reads as though one of them is wrong.
+    : inView === undefined || inView === tracked.length
+      ? `${tracked.length} tasks tracked`
+      : `${inView} in this view · ${tracked.length} tracked`;
 
   // ── Zoho writes ────────────────────────────────────────────────────────────
   // Each goes through /api/zoho, where the server re-checks the role. A failure is
@@ -331,8 +368,14 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     return r.json().catch(() => ({}));
   };
 
+  // No `status` in the patch, deliberately. It used to be accepted here and then
+  // dropped on the floor — Zoho's custom_status takes the portal's status ID and this
+  // app holds only the slug, which is why changeStatus() was removed. Taking a field
+  // and not sending it made "Saved to Zoho" a false statement about the one thing the
+  // user had just changed, so the control is read-only now (see DetailPanel) and the
+  // signature no longer pretends otherwise.
   const saveDetail = async (patch: {
-    progress: number; status: string; description: string; dueDate: string;
+    progress: number; description: string; dueDate: string;
   }) => {
     if (!selected) return;
     const params = new URLSearchParams();
@@ -373,12 +416,31 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   // anyway. Removed with the kanban drag that was its only caller — see the header of
   // components/views/Week.tsx for what restoring it would need.
 
+  // FIRST WRITE ON v3, not the v1 proxy — see app/api/task/[id]/priority/route.ts for
+  // the contract and why this one went first. The value sent is lowercase because that
+  // is what v3 validates; v1 required "High" and rejects lowercase, which is the reason
+  // these move one at a time rather than by swapping a base URL.
   const toggleUrgent = async (task: Task) => {
     const nowUrgent = String(task.priority || '').toLowerCase() !== 'high';
-    const params = new URLSearchParams();
-    params.set('priority', nowUrgent ? 'High' : 'None');
+    // Both ids are optional on Task (a locally-created task has neither until Zoho
+    // accepts it), and the route refuses anything non-numeric anyway — so say so here
+    // rather than sending a URL with "undefined" in it.
+    if (!task.zohoTaskId || !task.zohoProjectId) {
+      toast('This task has no Zoho id yet — save it to Zoho first.', 'error');
+      return;
+    }
     try {
-      await zohoPost(`/portal/${PORTAL}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/`, params);
+      const r = await fetch(
+        `/api/task/${encodeURIComponent(task.zohoTaskId)}/priority?project=${encodeURIComponent(task.zohoProjectId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ priority: nowUrgent ? 'high' : 'none' }),
+        });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.message || d.error || `HTTP ${r.status}`);
+      }
       // Best-effort Cliq ping. The Zoho write has already succeeded by this point, so
       // a webhook failure must never be reported as a failed flag.
       fetch('/api/notify/urgent', {
@@ -433,6 +495,71 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       dispatch({ type: 'patchTask', id: task.zohoTaskId, patch: { dueDate: task.dueDate } });
       toast('Reschedule failed — put back. ' + (e as Error).message, 'error');
     }
+  };
+
+  // ── BULK RESCHEDULE ─────────────────────────────────────────────────────────
+  // 2,013 of 2,266 open tasks carry no due date — 89% — so every date-driven view in
+  // this dashboard works off the remaining 11%. One-at-a-time rescheduling cannot dent
+  // that: at three clicks a task it is a week of clicking.
+  //
+  // Written SEQUENTIALLY, on purpose. Zoho throttles this portal hard enough that the
+  // proxy has a whole stale-cache fallback for it, and twenty parallel writes is the
+  // reliable way to get rate-limited half way through a batch and leave the board in a
+  // state nobody can describe. One at a time, stop at the first sign of throttling, and
+  // report exactly what landed.
+  //
+  // Every task is pinned before its write and un-pinned if the write fails, the same
+  // contract as the single reschedule above — a row that stays moved after a refusal is
+  // a lie about a client deadline, whether it happened alone or in a batch of twenty.
+  const rescheduleMany = async (tasks: Task[], newIso: string) => {
+    const zd = toZohoDate(newIso);
+    if (!zd) { toast(`"${newIso}" is not a valid date`, 'error'); return; }
+    if (!tasks.length) return;
+
+    setBulkBusy({ done: 0, total: tasks.length });
+    let ok = 0;
+    const failed: { task: Task; why: string }[] = [];
+    let throttled = false;
+
+    for (const [i, task] of tasks.entries()) {
+      const before = task.dueDate;
+      pendingRef.current = { ...pendingRef.current, [task.zohoTaskId]: { iso: newIso, since: Date.now() } };
+      dispatch({ type: 'setPendingDue', pending: pendingRef.current });
+      dispatch({ type: 'patchTask', id: task.zohoTaskId, patch: { dueDate: newIso } });
+
+      const params = new URLSearchParams();
+      params.set('end_date', zd);
+      try {
+        await zohoPost(`/portal/${PORTAL}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/`, params);
+        ok++;
+      } catch (e) {
+        const why = (e as Error).message || 'failed';
+        const next = { ...pendingRef.current };
+        delete next[task.zohoTaskId];
+        pendingRef.current = next;
+        dispatch({ type: 'setPendingDue', pending: next });
+        dispatch({ type: 'patchTask', id: task.zohoTaskId, patch: { dueDate: before } });
+        failed.push({ task, why });
+        // A throttle is not a per-task failure — it is a statement about the next
+        // hundred requests. Carrying on would turn one refusal into twenty and burn the
+        // portal's budget for everyone else on the dashboard.
+        if (/RATE_LIMITED|429|rate.?limit/i.test(why)) { throttled = true; break; }
+      }
+      setBulkBusy({ done: i + 1, total: tasks.length });
+    }
+
+    setBulkBusy(null);
+    // Said in full, including what did NOT happen. A bulk write that reports only its
+    // successes is how someone believes a backlog is dated when a third of it is not.
+    const parts = [`${ok} dated ${fmtDate(newIso)}`];
+    if (failed.length) parts.push(`${failed.length} refused`);
+    const skipped = tasks.length - ok - failed.length;
+    if (skipped > 0) parts.push(`${skipped} not attempted`);
+    toast(
+      parts.join(' · ') + (throttled ? ' — Zoho is rate-limiting; try the rest in a few minutes.' : ''),
+      failed.length || skipped ? 'error' : 'success',
+    );
+    if (ok) fetchAndRender();
   };
 
   const createTask = async (t: NewTask) => {
@@ -512,6 +639,10 @@ export default function AppShell({ user }: { user: CurrentUser }) {
             isFullAccess={isFullAccess(user.role)}
             onRefresh={isFullAccess(user.role) ? () => fetchAndRender() : undefined}
           />
+          {/* BELOW the stale banner, deliberately: "3 newly overdue since yesterday" is
+              a claim about time passing, and it must not appear above the notice saying
+              the data itself is hours old. */}
+          <WhatChanged tasks={tracked} />
           {/* The build states replace the views entirely. Rendering an empty task list
               under a progress bar would say "this person has no work", which is a
               claim about a colleague and must never be a side effect of missing data.
@@ -522,6 +653,35 @@ export default function AppShell({ user }: { user: CurrentUser }) {
             : buildError && !state.tasks.length
               ? <IndexFailed error={buildError} onRetry={() => { setBuildError(null); fetchAndRender(); }} />
               : (
+                // ── VIEW TRANSITION ──────────────────────────────────────────
+                // Switching tabs used to swap the content instantly, which reads as a
+                // flicker rather than a move — on a board of 2,000 rows there is no
+                // moment that tells you the screen changed, only that it is suddenly
+                // different. A plain crossfade is enough to be read as one view
+                // replacing another — the 4px rise this used to have was the thing that
+                // made it feel lively rather than smooth, and a list sliding under a
+                // sticky header is exactly where that reads worst.
+                //
+                // The key is the TAB, so the animation fires on navigation and NOT on
+                // the 30s refresh — re-animating the whole list every sweep would be a
+                // flashing screen nobody could work over.
+                //
+                // mode="wait" would leave the pane empty for the exit duration; "popLayout"
+                // is wrong here too (it position:absolutes the outgoing tree, which
+                // fights the board's sticky header). Default mode, opacity only on the
+                // way out, so the two overlap for a frame and nothing jumps.
+                //
+                // NOT on .bd-row / .tt-row / .member-task-box: those carry
+                // content-visibility:auto as this app's virtualisation, and animating
+                // inside them fights the containment on every frame.
+                <AnimatePresence initial={false}>
+                <motion.div
+                  key={state.activeTab}
+                  initial={still ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={when(still, FADE)}
+                >
                 <TabPanels
                   user={user}
                   tracked={tracked}
@@ -533,7 +693,20 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                   onReschedule={isFullAccess(user.role)
                     ? (task, iso) => setReschedule({ task, iso })
                     : undefined}
+                  // Same fence as the drag: only the roles that can actually write get
+                  // checkboxes. Everyone else sees the list unchanged rather than an
+                  // affordance whose only outcome is a 403.
+                  onBulkSetDue={isFullAccess(user.role) ? rescheduleMany : undefined}
+                  bulkBusy={bulkBusy}
+                  rowActions={{
+                    onSetDue: isFullAccess(user.role) ? (t, iso) => rescheduleTask(t, iso) : undefined,
+                    onToggleUrgent: isFullAccess(user.role) ? toggleUrgent : undefined,
+                    zohoUrl: (t) => t.zohoUrl || '',
+                  }}
+                  onGoToTab={(tab) => dispatch({ type: 'switchTab', tab })}
                 />
+                </motion.div>
+                </AnimatePresence>
               )}
         </div>
       </div>
@@ -554,6 +727,19 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         prefill={fromRequest ? { name: fromRequest.name, due: fromRequest.due } : null}
         onClose={() => { setTaskModal(false); setFromRequest(null); }}
         onSubmit={createTask}
+      />
+      <CommandPalette
+        user={user}
+        tracked={tracked}
+        canCreate={canWrite(user.role)}
+        // Never stacked on another dialog: Radix would trap focus in whichever mounted
+        // last, and Escape would close the palette while leaving the form behind it open.
+        disabled={taskModal || requestModal || requestsModal || leaveModal || settingsOpen}
+        onOpenTask={(id) => dispatch({ type: 'selectTask', id })}
+        onNewTask={() => (canWrite(user.role) ? (setFromRequest(null), setTaskModal(true)) : setRequestModal(true))}
+        onOpenRequests={() => setRequestsModal(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onRefresh={() => fetchAndRender()}
       />
       <Shortcuts
         user={user}
@@ -589,12 +775,15 @@ function fromSwept(s: Record<string, any>): Task {
   return {
     id: s.id,
     zohoTaskId: s.id,
-    name: s.name || '',
+    // decodeEntities on every NAME that reaches a view. Zoho stores these encoded and
+    // the sweep keeps them that way (see the note on decodeEntities) — this is the one
+    // boundary where the record becomes something a person reads.
+    name: decodeEntities(s.name),
     status: s.closed ? 'done' : normStat(s.st),
     zohoStatus: s.st || '',
     progress: s.pc ?? 0,
     dueDate: s.due || '',
-    ownerName: s.on || '',
+    ownerName: decodeEntities(s.on),
     ownerZpuid: s.oz || '',
     // Carry EVERY roster owner through, not just s.on. Dropping this is what hid 44% of
     // co-owned tasks from every owner but the first — see Task.owners in lib/types.ts.
@@ -603,15 +792,18 @@ function fromSwept(s: Record<string, any>): Task {
         .filter((o) => o && (o.e || o.n))
         .map((o) => ({
           email: String(o.e || '').toLowerCase(),
-          name: String(o.n || ''),
+          name: decodeEntities(o.n),
           zpuid: String(o.z || ''),
           work: String(o.w || ''),
         }))
       : undefined,
     priority: s.pr || '',
-    account: s.pname || '',
-    project: s.pname || '',
+    account: decodeEntities(s.pname),
+    project: decodeEntities(s.pname),
     zohoProjectId: s.pid || '',
+    // Populated at last. See zohoTaskUrl — this field has been on the type, and empty,
+    // since the port, which is why the detail panel's "Open in Zoho" never appeared.
+    zohoUrl: zohoTaskUrl(PORTAL, String(s.pid || ''), String(s.id || '')),
     lastUpdated: s.lm || undefined,
     // Carried through, not derived. Every one of these is already on the swept record
     // (see SweptTask in app/api/roster-tasks/route.ts) and was being dropped here —
@@ -620,8 +812,8 @@ function fromSwept(s: Record<string, any>): Task {
     createdTime: s.ct || '',
     depth: s.dp ?? 0,
     parentTaskId: s.pt || '',
-    milestone: s.ms || '',
-    tasklist: s.tl || '',
+    milestone: decodeEntities(s.ms),
+    tasklist: decodeEntities(s.tl),
     actualHours: s.ah || '',
     billingType: s.bt || '',
     // v27.28: the two API versions disagree on FORMAT as well as keys, so the raw

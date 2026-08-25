@@ -20,6 +20,8 @@ import { getTabsForRole } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
 
 const ROWS: [string, string][] = [
+  ['⌘K', 'Search every task, or jump to any view'],
+  ['⌘B', 'Collapse / expand the sidebar'],
   ['1–9', 'Jump to the Nth view in the sidebar'],
   ['[  ]', 'Previous / next view'],
   ['n', 'New task'],

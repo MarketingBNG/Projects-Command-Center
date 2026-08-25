@@ -28,6 +28,13 @@ console.log('\n=== isoFromDisplay ===');
 ok('MM-DD-YYYY parses', isoFromDisplay('03-09-2026') === '2026-03-09');
 ok('empty is empty', isoFromDisplay('') === '');
 ok('garbage is empty, not a wrong date', isoFromDisplay('not a date') === '');
+ok('bare ISO passes through', isoFromDisplay('2026-03-09') === '2026-03-09');
+// The pin is compared against this string, so it must be the IST day the BOARD placed
+// the card on — not the viewer's local day. 20:00Z is 01:30 IST the next morning.
+ok('a v3 instant after 18:30 UTC reads as the NEXT IST day',
+   isoFromDisplay('2026-03-09T20:00:00.000Z') === '2026-03-10');
+ok('a v3 instant before 18:30 UTC stays on the same IST day',
+   isoFromDisplay('2026-03-09T12:30:00.000Z') === '2026-03-09');
 
 console.log('\n=== The reconcile pin ===');
 const T = (id, due) => ({ zohoTaskId: id, dueDate: due });

@@ -418,13 +418,46 @@ export function matchOwner(ownerObj: ZohoOwner | string | null | undefined): Mem
 // ═══════════════════════════════════════════════════════════
 // SECTION 7 — TASK FILTERING BY ROLE
 // ═══════════════════════════════════════════════════════════
-/** Check if a member name matches any entry in a can_see list. */
+/**
+ * Check if a member name matches any entry in a can_see list.
+ *
+ * EXACT NAME, or an unambiguous bare first name. Nothing else.
+ *
+ * This used to accept a PREFIX in either direction —
+ * `mL.startsWith(nL.split(' ')[0]) || nL.startsWith(mL.split(' ')[0])` — which is the
+ * same guessing that findUserByEmail had removed from the front door for being a
+ * privilege escalation, and it survived here on the visibility path. The direction of
+ * the risk is the same: canSeeMatch WIDENS scope. It is read by getTrackedTasks,
+ * visibleBoardMembers, allowedOwnerEmails and Today's grouping, so a spurious match
+ * hands one person another person's client work — and allowedOwnerEmails feeds
+ * taskIsInScope, which is a WRITE guard, so it would also hand them the right to edit it.
+ *
+ * Nothing on today's roster relied on the prefix rule: the only can_see list is
+ * ['Karan', 'Lakshya Dadhich'] and both are exact roster names, so this changes no
+ * current answer. It changes the answer the day someone is added whose name starts with
+ * the same letters as an entry — 'Karan' matching a future 'Karanveer', 'Aman' matching
+ * 'Amanda' — which under the old rule was a silent grant with no code change and no
+ * review. A can_see entry is written by hand, one person at a time; requiring it to name
+ * the person costs nothing and is the whole difference between a list and a heuristic.
+ *
+ * The bare-first-name branch is kept because can_see legitimately holds one ('Karan' is
+ * a complete roster name), and it is gated on firstNameIsUsable — the same
+ * portal-measured ambiguity check both name matchers use, so 'Manish', 'Nidhi' and
+ * 'Shweta' resolve to nobody here exactly as they do there.
+ */
 export function canSeeMatch(memberName: string, canSeeList: string[] | undefined): boolean {
   if (!canSeeList || !canSeeList.length) return false;
-  const mL = (memberName || '').toLowerCase();
+  const norm = (v: string) => (v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const mL = norm(memberName);
+  if (!mL) return false;
+  const mFirst = mL.split(' ')[0];
   return canSeeList.some((n) => {
-    const nL = n.toLowerCase();
-    return mL === nL || mL.startsWith(nL.split(' ')[0]) || nL.startsWith(mL.split(' ')[0]);
+    const nL = norm(n);
+    if (!nL) return false;
+    if (mL === nL) return true;
+    // A single token on the can_see side may match the member's first name, but only
+    // when that first name is not shared by two people in the portal.
+    return !nL.includes(' ') && nL === mFirst && firstNameIsUsable(nL);
   });
 }
 

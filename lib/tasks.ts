@@ -2,8 +2,9 @@
 // Ported from public/index.html sections 13-15B. All pure; the ones that depend on
 // "now" take it as a parameter so they can be pinned to fixed dates in tests.
 
-import { daysLate, dueDayNum, fmtDate, isOverdueAt, isToday, istDayNumFromMs } from './format.ts';
-import type { Task } from './types.ts';
+import { daysLate, dueDayNum, fmtDate, isOverdue, isOverdueAt, isThisWeek, isToday, isTomorrow, istDayNumFromMs } from './format.ts';
+import { taskOwnerMembers, visibleBoardMembers } from './roles.ts';
+import type { CurrentUser, Member, Task } from './types.ts';
 
 // esc() and safeText() lived here and are gone. Both were string-assembly guards for
 // the old innerHTML renderer: esc() escaped markup JSX now escapes for us, and
@@ -205,6 +206,26 @@ export function boardColumnFor(task: Task, todayMs: number): string {
   return high ? 'urgent' : 'unplanned';   // undated: high-priority is the actionable one
 }
 
+/**
+ * Which COLUMNS a filter can ever put something in.
+ *
+ * 'focus' admits overdue / today / tomorrow / week / urgent and nothing else (see
+ * boardWorkingSet below), so on the default view Upcoming and No Date are not "empty
+ * today" — they are unable to hold anything, and they were drawing two of seven column
+ * lanes to say so. That matters more than it sounds: the ~1,976 undated tasks are the
+ * bulk of this portal, and a permanently blank No Date column reads as "there are none"
+ * rather than "switch filters to see them".
+ *
+ * Derived from the same list the working set is built on, so a change to what focus
+ * admits moves both together rather than leaving a column that can never fill.
+ */
+export const FOCUS_COLUMNS = ['overdue', 'today', 'tomorrow', 'week', 'urgent'];
+
+export function boardColumnsFor(filter: string): typeof BOARD_COLS[number][] {
+  if (filter !== 'focus') return [...BOARD_COLS];
+  return BOARD_COLS.filter((c) => FOCUS_COLUMNS.includes(c.k));
+}
+
 /** Which open tasks the current filter admits onto the board. */
 export function boardWorkingSet(tracked: Task[], filter: string, now: number = Date.now()): Task[] {
   const open = tracked.filter(isOpenTask);
@@ -213,10 +234,8 @@ export function boardWorkingSet(tracked: Task[], filter: string, now: number = D
   if (filter === 'overdue') return open.filter((t) => isOverdueAt(t.dueDate, t.progress, now));
   if (filter === 'all')     return open;
   // 'focus' (default): the actionable now — dated within the week, or flagged high.
-  return open.filter((t) => {
-    const c = boardColumnFor(t, now);
-    return c === 'overdue' || c === 'today' || c === 'tomorrow' || c === 'week' || c === 'urgent';
-  });
+  // FOCUS_COLUMNS is the same list boardColumnsFor() hides the other columns by.
+  return open.filter((t) => FOCUS_COLUMNS.includes(boardColumnFor(t, now)));
 }
 
 /** Why a task is on the Active Now list. Never mix evidence silently: every row
@@ -259,3 +278,243 @@ export function boardMemberNote(m: { canLogTime?: boolean; noLogReason?: string 
     return `Can't be assessed here — ${m.noLogReason || 'not a Zoho Projects user'}.`;
   return '';  // a genuinely idle person just gets empty cells
 }
+
+/**
+ * The Zoho Projects deep link for one task.
+ *
+ * Task.zohoUrl has existed on the type since the port and was NEVER populated — nothing
+ * in the app assigned it — so DetailPanel's `{zohoUrl && …}` guard was permanently false
+ * and its "Open in Zoho" button has never rendered for anybody. The task list's row
+ * action needed the same link, and building it a second time inline is how the two would
+ * come to disagree about the portal or the fragment. Built here, set once in fromSwept,
+ * and read by both.
+ *
+ * Returns '' when either id is missing rather than a half-formed URL that 404s — the
+ * callers treat '' as "no link" and hide the affordance.
+ */
+export function zohoTaskUrl(portal: string, projectId: string, taskId: string): string {
+  if (!portal || !projectId || !taskId) return '';
+  return `https://projects.zoho.in/portal/${portal}#taskdetail/${projectId}/${taskId}`;
+}
+
+// ── WHO HAS WORK, AND WHY THE REST DO NOT ─────────────────────────────────────
+// Today rendered one card per visible member whether or not there was anything in it.
+// Measured on the live index, 25 Aug 2026: 14 cards, 11 of them empty, and all 73 tasks
+// on the list belonged to a single team. So the view spent most of its area saying
+// "nothing" eleven times, and the three cards that mattered were somewhere in the middle
+// of it.
+//
+// The fix is not to hide the empty ones. "No tasks" is THREE different facts here and
+// they must not be merged:
+//
+//   idle          nothing assigned in this view — the only one that means what the
+//                 words say
+//   onLeave       approved leave (lib/leave.ts). The note on that file says the one
+//                 failure it must never make is naming someone who was excused, and a
+//                 card reading "no tasks" against a person on leave is that failure in
+//                 a different font.
+//   unassessable  boardMemberNote() — Karan is not a Zoho Projects user (shared
+//                 mailbox), so this dashboard cannot see his work at all. "No tasks"
+//                 for him is not an observation, it is a gap in the data.
+//
+// A single "people with no tasks" list would flatten all three into a sentence that
+// reads "these people are not working" — a claim about colleagues, and wrong for two
+// of the three groups.
+export interface MemberSlot { member: Member; tasks: Task[] }
+
+export interface MemberSplit {
+  /** Has at least one task in this view, most pressing first. */
+  active: MemberSlot[];
+  idle: Member[];
+  onLeave: Member[];
+  unassessable: { member: Member; why: string }[];
+}
+
+/**
+ * Split the visible members by what this view can say about them.
+ *
+ * `tasksFor` is supplied by the caller because each Today variant scopes its set
+ * differently (the partner view filters isTodayishPartner, the manager view
+ * isTodayish); the ordering and the three-way split are the parts that must not be
+ * spelled twice.
+ *
+ * `leaveEmails` is optional and lowercased. /api/timelogs/leave is partner/controller
+ * only — a manager reading it gets a 403 — so for everyone else it arrives empty and
+ * those people fall into `idle`. That is why the rail labels that group after the VIEW
+ * ("no tasks in this view") rather than after the person: it is a true statement either
+ * way, where "nothing assigned" would not be.
+ */
+export function splitMembers(
+  members: Member[],
+  tasksFor: (m: Member) => Task[],
+  opts: { leaveEmails?: Set<string>; now?: number } = {},
+): MemberSplit {
+  const now = opts.now ?? Date.now();
+  const leave = opts.leaveEmails ?? new Set<string>();
+  const out: MemberSplit = { active: [], idle: [], onLeave: [], unassessable: [] };
+
+  for (const m of members) {
+    const tasks = tasksFor(m);
+    if (tasks.length) { out.active.push({ member: m, tasks }); continue; }
+    // Precedence is deliberate: a person who cannot be assessed is that whether or not
+    // they are also on leave, because the dashboard has nothing to show either way.
+    const why = boardMemberNote(m);
+    if (why) { out.unassessable.push({ member: m, why }); continue; }
+    if (leave.has((m.email || '').toLowerCase())) { out.onLeave.push(m); continue; }
+    out.idle.push(m);
+  }
+
+  // Sorted by PRESSURE, not by roster order. The top-left card should always be the one
+  // to look at first: most overdue, then latest, then busiest. Roster order put Akshay
+  // and Nidhi — who carry almost no client tasks — above every team doing the work.
+  const pressure = (s: MemberSlot) => {
+    let overdue = 0, worst = 0;
+    for (const t of s.tasks) {
+      if (isOverdueAt(t.dueDate, t.progress, now)) {
+        overdue++;
+        worst = Math.max(worst, daysLate(t.dueDate));
+      }
+    }
+    return { overdue, worst, total: s.tasks.length };
+  };
+  out.active.sort((a, b) => {
+    const pa = pressure(a), pb = pressure(b);
+    return pb.overdue - pa.overdue
+      || pb.worst - pa.worst
+      || pb.total - pa.total
+      || a.member.name.localeCompare(b.member.name);
+  });
+
+  return out;
+}
+
+/**
+ * The tasks the WEEK VIEW lists: due in the next 7 days, or already in progress
+ * whenever it is due.
+ *
+ * This rule lived as a private `isThisWeekish` inside components/views/Week.tsx while
+ * the sidebar badge counted plain isThisWeek(), so the tab said 27 and the view it
+ * opened listed 100 — the 73 difference being in-progress work with a due date outside
+ * the window, which the view deliberately includes and the badge had no idea about.
+ *
+ * Moved here, so the count and the view are the same sentence. The date half is now
+ * isThisWeek() — the IST calendar-day predicate every other view uses — rather than the
+ * local-midnight arithmetic the private copy did: identical for a viewer in India, and
+ * for a partner in the US it stops the week starting on the wrong day.
+ */
+export function weekWorkingSet(tracked: Task[]): Task[] {
+  return tracked.filter((t) =>
+    isThisWeek(t.dueDate) || (t.progress > 0 && t.progress < 100));
+}
+
+/**
+ * The DISTINCT tasks the board actually draws, which is not the same as its working set.
+ *
+ * boardWorkingSet() answers "what does this filter admit"; the grid then draws only the
+ * swimlanes this viewer is allowed to see, so a task owned entirely by someone outside
+ * their visibility is admitted by the filter and never rendered. The badge counted the
+ * former (131) and the grid printed the latter (123) two lines below it.
+ *
+ * The grid's own header line is derived from this function now, so the two numbers come
+ * from one place and a change to visibility moves both together.
+ */
+export function boardShownTasks(
+  tracked: Task[], filter: string, user: CurrentUser, now: number = Date.now(),
+): Task[] {
+  return boardVisible(boardWorkingSet(tracked, filter, now), user);
+}
+
+/**
+ * The visibility half on its own, for a list that has already been narrowed further.
+ *
+ * The board's own header line has to count what is on the screen INCLUDING the search
+ * box, so it filters its set and then calls this; the sidebar badge has no search to
+ * apply and calls boardShownTasks above. Both end at the same rule about who a viewer
+ * can see, which is the part that used to be spelled only inside the component.
+ */
+export function boardVisible(tasks: Task[], user: CurrentUser): Task[] {
+  const visible = new Set(
+    Object.values(visibleBoardMembers(user)).flat().map((m) => m.name));
+  const seen = new Set<string>();
+  return tasks.filter((t) => {
+    if (seen.has(t.zohoTaskId)) return false;   // DISTINCT tasks, never per-owner chips
+    if (!taskOwnerMembers(t).some((m) => visible.has(m.name))) return false;
+    seen.add(t.zohoTaskId);
+    return true;
+  });
+}
+
+// ── THE VIEW COUNTS ───────────────────────────────────────────────────────────
+// The number on each sidebar badge, and the number the topbar reports for the view
+// someone is looking at.
+//
+// This map used to be a local `badges` object inside components/Sidebar.tsx, which meant
+// the topbar had no way to say how big the current view was and said "2,274 tasks in
+// view" on every screen instead — including the Board, which printed 123 two lines
+// below it. Two numbers for one view, one of them wrong everywhere. Lifted here so both
+// read the same definition, in the tradition of the normStat note in lib/format.ts.
+//
+// Keyed by the tab ids from getTabsForRole (lib/roles.ts). Every entry is derived from
+// the predicate the VIEW itself uses — never a count of its own invention, or the badge
+// and the grid it opens start disagreeing.
+export function viewCounts(
+  tracked: Task[],
+  own: Task[],
+  opts: { alertCount: number; boardFilter: string; user: CurrentUser },
+): Record<string, number> {
+  return {
+    // v27.52: My Work counts only what is actually pressing on YOUR plate — overdue or
+    // due today — not every task you own, or it reads as a backlog and stops meaning
+    // anything. VIEW_COUNT_HINT below is what tells the reader that.
+    mywork:   own.filter((t) => isOverdue(t.dueDate, t.progress) || isToday(t.dueDate)).length,
+    today:    tracked.filter((t) => isToday(t.dueDate) || (t.progress > 0 && t.progress < 100 && !isOverdue(t.dueDate, t.progress))).length,
+    tomorrow: tracked.filter((t) => isTomorrow(t.dueDate)).length,
+    // The view's own rule, not a narrower one — see weekWorkingSet above.
+    week:     weekWorkingSet(tracked).length,
+    overdue:  tracked.filter((t) => isOverdue(t.dueDate, t.progress)).length,
+    alerts:   opts.alertCount,
+    all:      tracked.length,
+    undated:  tracked.filter((t) => !t.dueDate || t.dueDate === '').length,
+    // v27.23: these were missing entirely, so the lookup was undefined and both tabs
+    // rendered a hardcoded grey 0 while their views listed hundreds of tasks. Derived
+    // from the SAME functions the views call — one source, or the two drift apart
+    // again the moment either definition changes.
+    active:   activeNowTasks(tracked).length,
+    stalled:  stalledTasks(tracked, 14).length,
+    // Board had the SAME defect the v27.23 note above describes, and it outlived the
+    // fix: there was no `board` key, so the lookup was undefined, the falsy branch ran,
+    // and the tab wore a hardcoded grey 0 while the Board listed the whole team's open
+    // work. Measured against the live index: 0 shown, 2,270 tracked.
+    //
+    // boardWorkingSet with the CURRENT filter, not a count of its own invention — the
+    // badge has to agree with the grid the tab opens, and the grid's own header line is
+    // derived from the same call. `focus` is the store's default, so the two match on
+    // first paint and keep matching when someone changes the filter. Counted as DISTINCT
+    // tasks, which is what boardWorkingSet returns; the grid draws one chip per owner
+    // and those are assignments, a different and larger number.
+    board:    boardShownTasks(tracked, opts.boardFilter, opts.user).length,
+  };
+}
+
+/**
+ * What each of those numbers actually counts, in words.
+ *
+ * Not decoration. Every badge in this sidebar is a bare integer against a tab name, and
+ * two of them legitimately count something narrower than the tab: My Work shows 3 beside
+ * a view that then lists 23 tasks, and Today includes work in progress that is not due
+ * today at all. A reader with no way to tell a narrow count from a wrong one has to
+ * assume the app is broken.
+ */
+export const VIEW_COUNT_HINT: Record<string, string> = {
+  mywork:   'your tasks that are overdue or due today',
+  board:    "tasks drawn on the board for you, counted once each",
+  active:   'tasks touched in the last 3 days',
+  today:    'due today, plus anything already in progress',
+  tomorrow: 'due tomorrow',
+  week:     'due in the next 7 days, plus anything already in progress',
+  overdue:  'past their due date and not complete',
+  stalled:  'open with no activity for 14 days or more',
+  alerts:   "tasks needing a partner's attention",
+  all:      'every open task the roster owns',
+  undated:  'open tasks with no due date in Zoho',
+};

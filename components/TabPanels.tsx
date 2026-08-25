@@ -6,9 +6,11 @@
 // but only the active one is mounted — the old code rendered every panel's HTML on
 // every pass and hid the rest with display:none.
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
-import TaskTable from './TaskTable';
+import TaskTable, { type TtRowActions } from './TaskTable';
+import BulkBar from './BulkBar';
+import SavedViews, { type ListFilters } from './SavedViews';
 import ActivityView from './views/ActivityView';
 import Alerts from './views/Alerts';
 import Board from './views/Board';
@@ -20,6 +22,7 @@ import type { CurrentUser, Member, Task } from '@/lib/types';
 
 export default function TabPanels({
   user, tracked, onOpen, onManageLeave, onReschedule, onQuickAdd,
+  onBulkSetDue, bulkBusy, rowActions, onGoToTab,
 }: {
   user: CurrentUser;
   tracked: Task[];
@@ -29,6 +32,12 @@ export default function TabPanels({
   onReschedule?: (task: Task, targetIso: string) => void;
   /** leaders only — see MemberTaskBox. */
   onQuickAdd?: (member: Member) => void;
+  /** partner/controller only. Absent means no checkboxes at all — see TtSelection. */
+  onBulkSetDue?: (tasks: Task[], iso: string) => void;
+  bulkBusy?: { done: number; total: number } | null;
+  rowActions?: TtRowActions;
+  /** Jump to another view from an empty state, so a zero is never a dead end. */
+  onGoToTab?: (tab: string) => void;
 }) {
   const { state } = useStore();
   const tab = state.activeTab;
@@ -49,25 +58,44 @@ export default function TabPanels({
   let empty = 'No tasks found';
   let heading = 'All Tasks';
 
+  // A zero that offers nothing is a dead end: "Nothing due tomorrow" is true, useless,
+  // and — with 2,013 undated tasks one tab away — actively misleading about whether
+  // there is anything to do. Each empty state points at the work that does exist.
+  let emptyAction: { label: string; onClick: () => void } | undefined;
+  const undatedCount = tracked.filter((t) => !t.dueDate).length;
+  const overdueCount = tracked.filter((t) => isOverdue(t.dueDate, t.progress)).length;
+
   if (tab === 'overdue') {
     list = tracked.filter((t) => isOverdue(t.dueDate, t.progress));
     cols = 'cols5ov';
     empty = 'Nothing overdue';
     heading = 'Pending / Overdue';
+    if (undatedCount && onGoToTab) {
+      emptyAction = { label: `${undatedCount} undated tasks are not counted here`, onClick: () => onGoToTab('undated') };
+    }
   } else if (tab === 'undated') {
     list = tracked.filter((t) => !t.dueDate);
     empty = 'Every task has a due date';
     heading = 'No Due Date';
+    if (overdueCount && onGoToTab) {
+      emptyAction = { label: `${overdueCount} overdue need attention`, onClick: () => onGoToTab('overdue') };
+    }
   } else if (tab === 'tomorrow') {
     list = tracked.filter((t) => isTomorrow(t.dueDate));
     empty = 'Nothing due tomorrow';
     heading = 'Tomorrow';
+    if (undatedCount && onGoToTab) {
+      emptyAction = { label: `${undatedCount} tasks have no date — triage them`, onClick: () => onGoToTab('undated') };
+    }
   }
 
   return (
     <ListView
       key={tab}
+      tab={tab}
       list={list} cols={cols} empty={empty} heading={heading} onOpen={onOpen}
+      onBulkSetDue={onBulkSetDue} bulkBusy={bulkBusy} rowActions={rowActions}
+      emptyAction={emptyAction}
     />
   );
 }
@@ -86,14 +114,22 @@ export default function TabPanels({
  * bar and belongs to one view.
  */
 function ListView({
-  list, cols, empty, heading, onOpen,
+  list, cols, empty, heading, onOpen, tab, onBulkSetDue, bulkBusy, rowActions, emptyAction,
 }: {
   list: Task[]; cols: 'cols5' | 'cols5ov'; empty: string; heading: string;
   onOpen: (id: string) => void;
+  tab: string;
+  onBulkSetDue?: (tasks: Task[], iso: string) => void;
+  bulkBusy?: { done: number; total: number } | null;
+  rowActions?: TtRowActions;
+  emptyAction?: { label: string; onClick: () => void };
 }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [priority, setPriority] = useState('');
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  /** The last row clicked, so shift-click can select a range from it. */
+  const anchor = useRef<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -121,6 +157,46 @@ function ListView({
   }), [filtered]);
 
   const narrowed = sorted.length !== list.length;
+
+  // Selection lives here, beside the filtered list it refers to. Two consequences that
+  // are both deliberate:
+  //   * changing a filter does NOT clear the selection, so you can tick ten rows, narrow
+  //     to another client and tick ten more before writing;
+  //   * a bulk write therefore only ever touches ids that were ticked, never "everything
+  //     matching the filter" — which is the version that quietly reaches rows nobody saw.
+  const toggle = useCallback((id: string, range: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (range && anchor.current) {
+        const ids = sorted.map((t) => t.zohoTaskId);
+        const a = ids.indexOf(anchor.current), b = ids.indexOf(id);
+        if (a !== -1 && b !== -1) {
+          for (const rid of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(rid);
+          return next;
+        }
+      }
+      if (next.has(id)) next.delete(id); else next.add(id);
+      anchor.current = id;
+      return next;
+    });
+  }, [sorted]);
+
+  const selectAll = useCallback((checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const t of sorted) { if (checked) next.add(t.zohoTaskId); else next.delete(t.zohoTaskId); }
+      return next;
+    });
+  }, [sorted]);
+
+  // Resolved against the CURRENT list every time, so a task that left the set (someone
+  // else dated it, or a sweep landed) cannot be written to from a stale tick.
+  const picked = useMemo(
+    () => sorted.filter((t) => selected.has(t.zohoTaskId)),
+    [sorted, selected]);
+
+  const filters: ListFilters = { q, status, priority };
+  const applyFilters = (f: ListFilters) => { setQ(f.q); setStatus(f.status); setPriority(f.priority); };
 
   return (
     <div>
@@ -155,6 +231,7 @@ function ListView({
             Clear
           </button>
         )}
+        <SavedViews tab={tab} filters={filters} onApply={applyFilters} />
         {/* .bd-search is KEPT as a hook, not styling: Shortcuts.tsx resolves the '/'
             shortcut with querySelector('#content .bd-search'), so renaming it away
             silently kills search-on-slash. */}
@@ -172,7 +249,22 @@ function ListView({
         // An empty result after filtering is a different fact from an empty tab, and
         // saying "Nothing overdue" to someone who just typed a name would be wrong.
         emptyText={narrowed ? 'No tasks match these filters' : empty}
+        // Only offered when there is a filter to clear — pointing someone at another
+        // tab when their own search is what emptied this one would be misdirection.
+        emptyAction={narrowed ? { label: 'Clear the filters', onClick: () => applyFilters({ q: '', status: '', priority: '' }) } : emptyAction}
+        selection={onBulkSetDue ? { selected, onToggle: toggle } : undefined}
+        onSelectAll={onBulkSetDue ? selectAll : undefined}
+        actions={rowActions}
       />
+
+      {onBulkSetDue && (
+        <BulkBar
+          count={picked.length}
+          busy={bulkBusy || null}
+          onSetDue={(iso) => onBulkSetDue(picked, iso)}
+          onClear={() => { setSelected(new Set()); anchor.current = null; }}
+        />
+      )}
     </div>
   );
 }

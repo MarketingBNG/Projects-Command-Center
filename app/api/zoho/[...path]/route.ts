@@ -105,7 +105,28 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
   const bodyText = bodyBuffer ? new TextDecoder().decode(bodyBuffer) : '';
   const isForm = (contentType || '').toLowerCase().includes('form-urlencoded');
 
-  const subPath = '/' + path.join('/') + (url.pathname.endsWith('/') ? '/' : '');
+  // TRAILING SLASH IS PART OF THE v1 CONTRACT, and it must be reasserted here rather
+  // than carried through from the caller.
+  //
+  // Measured against live Zoho, 25 Aug 2026 — the same task, the same token, one
+  // character apart:
+  //   /restapi/portal/{p}/projects/{P}/tasks/{T}/comments/  -> 204 (no comments)
+  //   /restapi/portal/{p}/projects/{P}/tasks/{T}/comments   -> 400 {"code":6891,
+  //                                                            "message":"Given URL is wrong"}
+  // The detail panel asks for the slashed form, but Next normalises the trailing slash
+  // off the incoming request before this route sees it (`trailingSlash` is false), so
+  // `url.pathname.endsWith('/')` was ALWAYS false and the slash could never be
+  // preserved. Every comment fetch in the app answered 400, and the panel showed
+  // "Could not load comments" on every task — including tasks that simply have none,
+  // which is a different fact and the one it should have been reporting.
+  //
+  // Appended unconditionally: this base is v1-only (v3 traffic goes through the typed
+  // routes in app/api/task, /api/projects/meta and /api/timelogs), every v1 collection
+  // and record path takes the slash — verified on /projects/, /tasks/{id}/ and
+  // /comments/ — and the query string is appended after it, which v1 also accepts
+  // (/comments/?index=1&range=5 -> 204).
+  const raw = '/' + path.join('/');
+  const subPath = raw.endsWith('/') ? raw : raw + '/';
 
   // ── Write log ───────────────────────────────────────────────────────────────
   let auditFailed = false;
@@ -245,6 +266,19 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
           retryAfter: wait,
         }, 429, { ...waitHeader, ...(auditFailed ? { 'X-Audit-Failed': '1' } : {}) });
       }
+    }
+
+    // 204 IS AN ANSWER, NOT AN ERROR. v1 replies 204 with an empty body for an empty
+    // collection — a task with no comments is the common case here. Relaying it as-is
+    // threw: constructing a Response with a null-body status and a body is a TypeError,
+    // so it fell into the catch below and the caller was told "Zoho API request failed"
+    // for a task that was simply uncommented. Answered as an empty JSON document
+    // instead, which is what every caller of this proxy already parses.
+    if (zohoRes.status === 204 || !body) {
+      return json({}, 200, {
+        'X-Zoho-Empty': '1',
+        ...(auditFailed ? { 'X-Audit-Failed': '1' } : {}),
+      });
     }
 
     return new NextResponse(body, {

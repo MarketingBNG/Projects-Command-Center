@@ -133,5 +133,25 @@ okk('the domain alias still resolves',
 okk('an unknown address is refused', findUserByEmail('someone.random@usaindiacfo.com') === null);
 okk('an empty address is refused', findUserByEmail('') === null);
 
+// ── canSeeMatch: exact name, or an unambiguous bare first name ────────────────
+// canSeeMatch WIDENS scope, and allowedOwnerEmails feeds taskIsInScope — a write guard.
+// It used to accept a prefix in EITHER direction, which is the same guessing removed
+// from findUserByEmail for being a privilege escalation. These pin the boundary.
+console.log('\n=== canSeeMatch is exact, not a prefix ===');
+okk('exact full name matches',            canSeeMatch('Lakshya Dadhich', ['Lakshya Dadhich']) === true);
+okk('case and spacing are ignored',       canSeeMatch('lakshya   dadhich', ['Lakshya Dadhich']) === true);
+okk('a bare first name still matches',    canSeeMatch('Karan', ['Karan']) === true);
+okk('unrelated name does not match',      canSeeMatch('Megha Jain', ['Karan']) === false);
+// The regressions the prefix rule allowed, each a silent grant with no code change:
+okk('entry is NOT a prefix of a member',  canSeeMatch('Karanveer Singh', ['Karan']) === false);
+okk('member is NOT a prefix of an entry', canSeeMatch('Karan', ['Karanveer Singh']) === false);
+okk('a surname mismatch is a different person',
+    canSeeMatch('Lakshya Sharma', ['Lakshya Dadhich']) === false);
+// Shared first names resolve to nobody, exactly as in the two name matchers.
+okk('an ambiguous first name is refused', canSeeMatch('Shweta Ramani', ['Shweta']) === false);
+okk('...and so is Manish',                canSeeMatch('Manish Thakur', ['Manish']) === false);
+okk('an empty list matches nothing',      canSeeMatch('Karan', []) === false);
+okk('an empty member name matches nothing', canSeeMatch('', ['Karan']) === false);
+
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -25,8 +25,20 @@ import { sessionCookie } from './session.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORIGIN = process.env.SHOOT_ORIGIN || 'http://localhost:3000';
 
-// A partner sees every tab, so one identity covers the widest surface.
-const WHO = { email: 'akshay@usaindiacfo.com', name: 'Akshay Nahar', role: 'partner' };
+// A partner sees every tab, so one identity covers the widest surface — but NOT the
+// whole app. Manager and member get a different tab set (getTabsForRole), a different
+// Today (TodayManager / TodayMember, which are separate components, not a partner view
+// with rows hidden) and a narrower board. Capturing only the partner meant two of the
+// three renderers were never once looked at.
+//
+// SHOOT_AS picks the identity: a roster email, or 'partner' | 'manager' | 'member' for
+// the defaults below. Read-only either way — this harness never submits anything.
+const IDENTITIES = {
+  partner: { email: 'akshay@usaindiacfo.com', name: 'Akshay Nahar', role: 'partner', team: null },
+  manager: { email: 'simran@usaindiacfo.com', name: 'Simran Teckchandani', role: 'manager', team: 'CFO 3 · Simran' },
+  member:  { email: 'darshan@usaindiacfo.com', name: 'Darshan Surana', role: 'member', team: 'CFO 3 · Simran' },
+};
+const WHO = IDENTITIES[process.env.SHOOT_AS || 'partner'] || IDENTITIES.partner;
 
 const VIEWPORTS = [
   { tag: 'desktop', width: 1440, height: 900 },
@@ -306,6 +318,33 @@ async function installFixture(ctx, record) {
     const key = url.pathname + url.search;
     const hit = fixture[key] ?? fixture[url.pathname];
     if (hit) {
+      // /api/auth/session is WHO THE APP THINKS YOU ARE, and the fixture was recorded
+      // as the partner. Replaying it verbatim meant SHOOT_AS was silently ignored: a
+      // manager run minted a manager cookie, the client asked who it was, and the
+      // fixture answered "Akshay Nahar, partner" — so three roles produced one identical
+      // set of screenshots and the role-specific renderers stayed unlooked-at. Rewrite
+      // this one response to the identity being shot; everything else replays as
+      // recorded, which is what keeps the runs comparable.
+      if (url.pathname === '/api/auth/session') {
+        const base = JSON.parse(hit.body || '{}');
+        return route.fulfill({
+          status: hit.status,
+          contentType: hit.contentType,
+          body: JSON.stringify({
+            ...base,
+            // role/team/can_see live INSIDE user (that is where lib/auth.ts's session
+            // callback puts them and where AppShell reads them). Setting only the
+            // top-level copy left user.role as the recorded 'partner', so the sidebar
+            // said Simran while the app still handed her every team's tasks.
+            user: {
+              ...(base.user || {}),
+              name: WHO.name, email: WHO.email,
+              role: WHO.role, team: WHO.team || '', can_see: WHO.can_see || [],
+            },
+            role: WHO.role, team: WHO.team || '', can_see: WHO.can_see || [],
+          }),
+        });
+      }
       return route.fulfill({ status: hit.status, contentType: hit.contentType, body: hit.body });
     }
 

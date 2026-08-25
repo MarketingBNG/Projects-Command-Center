@@ -21,7 +21,7 @@ import { useStore } from '@/lib/store';
 import { useState } from 'react';
 import { initials2, taskOwnerMembers, teamColor, visibleBoardMembers } from '@/lib/roles';
 import { boardColTargetIso, RESCHEDULE_COLUMNS } from '@/lib/reschedule';
-import { BOARD_COLS, boardColumnFor, boardMemberNote, boardWorkingSet } from '@/lib/tasks';
+import { boardColumnFor, boardColumnsFor, boardMemberNote, boardVisible, boardWorkingSet } from '@/lib/tasks';
 import { parseDate } from '@/lib/format';
 import type { CurrentUser, Task } from '@/lib/types';
 
@@ -91,12 +91,50 @@ export default function Board({
 
   const byTeam = visibleBoardMembers(user);
   const people = Object.values(byTeam).reduce((a, b) => a + b.length, 0);
-  let shown = 0;
+  // DISTINCT tasks, not chips. This summed the per-cell chip counts, and the grid draws
+  // one chip PER OWNER — deliberately, because a co-owned task is real work for each of
+  // them. So the total it produced was assignments, while the sentence under it reads
+  // "N open tasks": 44% of tasks in this portal are co-owned at a mean of 2.33 owners,
+  // so the headline figure on the board overstated the workload by roughly half again,
+  // and grew as owners were added. Both figures are legitimate and they are not the same
+  // number — quoting one as the other is the denominator error the sweep's `counts`
+  // block keeps two separately named fields to avoid.
+  // boardVisible is the same walk this loop used to do inline, lifted to lib/tasks.ts so
+  // the sidebar badge can count it too — the badge said 131 (the filter's whole working
+  // set) while this line printed 123 (what the viewer's swimlanes actually draw), two
+  // numbers for one board, three inches apart. `set` and not `tracked`, so this one
+  // still narrows with the search box; the badge has no search to apply.
+  const shown = boardVisible(set, user).length;
+
+  // ── COLUMN WIDTHS FOLLOW THE WORK ───────────────────────────────────────────
+  // The grid was `180px repeat(7,1fr)`: seven equal columns whatever they held. On the
+  // real distribution that is mostly wasted — nearly every open task in this portal is
+  // Overdue or No-Date, so Overdue truncated its chips mid-word ("CFO_SGS_Zo…",
+  // "Hamilton Hou…") while Today, Tomorrow, This Week and Upcoming sat empty at full
+  // width. An empty column still needs to be VISIBLE — "nothing due tomorrow" is an
+  // answer, and dropping the column would hide both the label and the drop target — so
+  // it keeps a fixed narrow lane and the columns that hold work share what is left.
+  //
+  // One template for every row, published as a custom property on .bd-grid and read by
+  // .bd-row in globals.css. Per-row templates would let the cells drift out of
+  // alignment under the sticky header.
+  // Only the columns this filter can ever fill — on Focus that drops Upcoming and No
+  // Date, which are empty by definition there rather than empty today.
+  const columns = boardColumnsFor(state.boardFilter);
+  const filled = new Set<string>();
   for (const team of Object.keys(byTeam)) {
     for (const m of byTeam[team]) {
-      shown += Object.values(cells[m.name] || {}).reduce((a, b) => a + b.length, 0);
+      for (const [k, list] of Object.entries(cells[m.name] || {})) {
+        if (list.length) filled.add(k);
+      }
     }
   }
+  // Nothing on the board at all (an empty filter, or a search that matched nothing):
+  // keep the even split rather than collapsing every column to its narrow width.
+  const cols = filled.size
+    ? columns.map((c) => (filled.has(c.k) ? 'minmax(148px,1fr)' : '76px')).join(' ')
+    : 'repeat(' + columns.length + ',1fr)';
+  const gridCols = `180px ${cols}`;
 
   return (
     <div>
@@ -129,13 +167,13 @@ export default function Board({
         </span>
       </div>
 
-      <div className="bd-scroll"><div className="bd-grid">
+      <div className="bd-scroll"><div className="bd-grid" style={{ '--bd-cols': gridCols } as React.CSSProperties}>
         {/* Sticky header — must remain a direct sibling of the .bd-row rows below. */}
         <div className="bd-row bd-head">
           <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
             <span className="truncate text-[12px] font-semibold text-[var(--text3)]">Person</span>
           </div>
-          {BOARD_COLS.map((c, i) => (
+          {columns.map((c, i) => (
             // .bd-ch / .bd-ch.first — the column headings. `first` only removed the
             // left divider so the row does not open with a stray rule.
             <div
@@ -172,7 +210,7 @@ export default function Board({
             return (
               <div key={m.name} className="bd-row">
                 {who}
-                {BOARD_COLS.map((c) => {
+                {columns.map((c) => {
                   const list = (mine[c.k] || []).slice().sort((a, b) => {
                     const da = parseDate(a.dueDate), db = parseDate(b.dueDate);
                     if (da && db) return da.getTime() - db.getTime();

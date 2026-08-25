@@ -6,6 +6,7 @@
 // the exact, editable date.
 
 import { istDayNumFromMs, parseDate } from './format.ts';
+import { toIsoDate } from './zoho-date.ts';
 
 /**
  * The date a drop on `colKey` means, or null when that column is not a drop target.
@@ -37,8 +38,25 @@ export interface PendingDue { iso: string; since: number }
 /** A due date the browser wrote but the swept snapshot has not caught up to yet. */
 export type PendingMap = Record<string, PendingDue>;
 
-/** ISO (YYYY-MM-DD) from whatever display format the portal returned. */
+/**
+ * ISO (YYYY-MM-DD) from whatever display format the portal returned.
+ *
+ * IST, via toIsoDate, and that matters because this string is compared against the pin
+ * the drag wrote. It used to be built from parseDate + getFullYear/getMonth/getDate —
+ * the VIEWER'S LOCAL calendar day. The board reads the same due date through
+ * dueDayNum(), which is IST by construction, so for any v3 instant after 18:30 UTC the
+ * two disagreed by a day: the snapshot's real value would never equal the pin, and a
+ * US or UAE partner's card stayed pinned to the old date until the 3-hour expiry, or
+ * dropped its pin a day early and let the poll put the card back. The same
+ * local-vs-IST split boardColTargetIso was fixed for in v27.57, one function along.
+ *
+ * parseDate is still the fallback for the shapes toIsoDate does not read — the portal's
+ * "31-May-2026" and "DD/MM/YYYY" — and stays on the local clock there, which is exact
+ * for a date-only string because there is no instant to convert.
+ */
 export function isoFromDisplay(s: string): string {
+  const iso = toIsoDate(s);
+  if (iso) return iso;
   const d = parseDate(s);
   if (!d) return '';
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

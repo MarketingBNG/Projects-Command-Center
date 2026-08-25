@@ -15,16 +15,36 @@
 import { PrismaNeonHttp } from '@prisma/adapter-neon';
 import { PrismaClient } from './generated/prisma/client';
 
-const g = globalThis as unknown as { _prisma?: PrismaClient | null };
+const g = globalThis as unknown as { _prisma?: PrismaClient | null; _prismaErr?: string | null };
 
-/** Null when DATABASE_URL is unset (local dev without a database). Every caller
- *  handles null explicitly — see the fallbacks in lib/audit.ts and the leave API. */
+/**
+ * Why the client could not be built, or null when there is nothing wrong.
+ *
+ * Surfaced by /api/health. A misconfigured store and an absent one both leave prisma()
+ * returning null, and they need different actions — "you never set DATABASE_URL" versus
+ * "you set it to something this client cannot speak". Without this the two are
+ * indistinguishable from outside.
+ */
+export const dbConfigError = () => g._prismaErr ?? null;
+
+/** Null when DATABASE_URL is unset (local dev without a database) OR unusable. Every
+ *  caller handles null explicitly — see the fallbacks in lib/audit.ts and the leave API.
+ *
+ *  NEVER THROWS. It used to, on an unrecognised protocol, and the throw was reachable
+ *  from places that could not catch it: both readLeave() and appendAudit() call this
+ *  OUTSIDE their try blocks, precisely because the documented contract was "returns
+ *  null". So one malformed environment variable turned every Zoho write into a 500 at
+ *  the audit step, and every leave read into an unhandled rejection — converting a
+ *  config typo into an outage, on the two paths built specifically to degrade instead of
+ *  failing. Reporting loudly and returning null keeps the diagnosis (see dbConfigError,
+ *  the console.error below, and /api/health) while letting the fallbacks do their job. */
 export function prisma(): PrismaClient | null {
   if (g._prisma !== undefined) return g._prisma;
 
   const url = process.env.DATABASE_URL;
   if (!url) {
     g._prisma = null;
+    g._prismaErr = null;   // absent is a valid state, not an error
     return null;
   }
 
@@ -36,23 +56,49 @@ export function prisma(): PrismaClient | null {
   //
   // The HTTP driver rather than the WebSocket pool (PrismaNeon) on purpose: it needs no
   // `ws` dependency on Node 20, which has no global WebSocket, and one HTTP request per
-  // query suits a serverless function with no long-lived connection to reuse. The trade
-  // is that it cannot do transactions — fine today, since nothing here opens one. If a
-  // $transaction ever appears, switch to PrismaNeon and add `ws`.
+  // query suits a serverless function with no long-lived connection to reuse.
   //
-  // An unrecognised protocol is still rejected LOUDLY here rather than failing later
-  // inside the first query, where the error reads as a database fault instead of a
-  // configuration one.
-  if (url.startsWith('prisma+postgres://')) {
-    g._prisma = new PrismaClient({ accelerateUrl: url });
-  } else if (/^postgres(ql)?:\/\//.test(url)) {
-    g._prisma = new PrismaClient({ adapter: new PrismaNeonHttp(url, {}) });
-  } else {
-    throw new Error(
-      'DATABASE_URL must be a Prisma Postgres URL (prisma+postgres://…) or a '
-      + 'postgres:// connection string. Got an unrecognised protocol.',
-    );
+  // THE TRADE IS ABSOLUTE, NOT A DEGRADATION: PrismaNeonHttpAdapter.startTransaction()
+  // rejects every call with "Transactions are not supported in HTTP mode". It does not
+  // fall back to sequential statements, so `$transaction([...])` — the array form
+  // included — throws 100% of the time on this adapter, in production, on the first
+  // call. This note used to end "fine today, since nothing here opens one"; lib/leave.ts
+  // then opened one, and the leave editor was unable to save anything for as long as
+  // that stood. A constraint written down is not a constraint enforced.
+  //
+  // So: NOTHING may call $transaction while this adapter is in use. Where atomicity is
+  // genuinely needed, order the statements so that every intermediate state is safe to
+  // read (see writeLeave) — or move to PrismaNeon, add `ws`, and change this comment in
+  // the same commit.
+  //
+  // An unrecognised protocol is still reported LOUDLY — named as a CONFIG fault, not a
+  // database one — rather than failing later inside the first query. It is reported and
+  // not thrown: see the contract note above.
+  const fail = (reason: string) => {
+    console.error('[Prisma] DATABASE_URL unusable —', reason,
+      '· the leave list and the audit log will use their Redis fallbacks.');
+    g._prisma = null;
+    g._prismaErr = reason;
+    return null;
+  };
+
+  try {
+    if (url.startsWith('prisma+postgres://')) {
+      g._prisma = new PrismaClient({ accelerateUrl: url });
+    } else if (/^postgres(ql)?:\/\//.test(url)) {
+      g._prisma = new PrismaClient({ adapter: new PrismaNeonHttp(url, {}) });
+    } else {
+      // Deliberately does not echo the value: DATABASE_URL carries a password.
+      return fail('expected prisma+postgres:// or postgres:// — got an unrecognised protocol');
+    }
+  } catch (e) {
+    // Construction itself can fail on a URL that has the right scheme and is otherwise
+    // malformed. Same treatment: this must not propagate into a caller that was told it
+    // would get null.
+    return fail(`client construction failed: ${(e as Error).message}`);
   }
+
+  g._prismaErr = null;
   return g._prisma;
 }
 

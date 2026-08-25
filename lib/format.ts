@@ -183,3 +183,39 @@ export function avatarProps(name: string, sz = 22) {
     style: { width: `${sz}px`, height: `${sz}px`, background: `${col}20`, color: col, fontSize: `${fs}px` } as React.CSSProperties,
   };
 }
+
+/**
+ * Zoho hands task, project, milestone and tasklist names back HTML-ENCODED, and nothing
+ * on the way in decoded them: "Workers&#39; Compensation Coverage Check", "Draft &amp;
+ * File Q1" and "Research &amp; tracking" rendered with the entity visible on the board,
+ * in All Tasks and in the detail panel title.
+ *
+ * Applied at ONE boundary — fromSwept() in components/AppShell.tsx, where the swept
+ * record becomes the Task the views read. Deliberately NOT in toSweptTask(): the sweep's
+ * output is cached in Redis and Postgres, so decoding on the way in would leave every
+ * already-stored record encoded until the next full sweep, and the two halves of the
+ * index would disagree about the same task's name.
+ *
+ * No DOM (this file is imported by server code and by tools/run_tests.mjs), so the five
+ * XML entities are spelled out and the numeric forms are handled generically. Decoding is
+ * SINGLE-PASS on purpose: "&amp;#39;" is a literal, correctly-encoded "&#39;" and must
+ * stay one, not be unwrapped twice into an apostrophe.
+ */
+export function decodeEntities(s: string | null | undefined): string {
+  if (!s) return '';
+  if (!s.includes('&')) return s;          // the overwhelming majority — no work to do
+  const NAMED: Record<string, string> = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
+  };
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
+    const b = body.toLowerCase();
+    if (b[0] === '#') {
+      const cp = b[1] === 'x' ? parseInt(b.slice(2), 16) : parseInt(b.slice(1), 10);
+      // A bad code point (out of range, or a lone surrogate) is left as written rather
+      // than turned into a replacement character that hides what the name really was.
+      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return whole;
+      return String.fromCodePoint(cp);
+    }
+    return NAMED[b] ?? whole;              // an unknown entity is left visible, not eaten
+  });
+}

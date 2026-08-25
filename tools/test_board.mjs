@@ -9,7 +9,7 @@
 // public/index.html and stubbed their clock-touching dependencies. They are real
 // modules now, and every clock-dependent one takes `now` as a parameter, so the
 // pinning happens by passing TODAY rather than by rewriting source.
-import { boardColumnFor, boardWorkingSet, boardMemberNote } from '../lib/tasks.ts';
+import { BOARD_COLS, boardColumnFor, boardColumnsFor, boardWorkingSet, boardMemberNote } from '../lib/tasks.ts';
 // Section F asserts the board's columns and the app's date FILTERS give the same task
 // the same verdict. Both now derive from the IST day primitives in format.ts.
 import { daysLateAt, isOverdueAt, isThisWeekAt, isTodayAt, isTomorrowAt } from '../lib/format.ts';
@@ -149,5 +149,29 @@ console.log('=== F. The FILTER and the COLUMN agree — same task, same verdict 
   t('tomorrow is tomorrow',    isTomorrowAt('2026-08-16', TODAY), true);
 }
 
+console.log('\n=== G. Columns a filter can never fill are not drawn ===');
+// 'focus' admits only the five actionable columns, so Upcoming and No Date sat blank on
+// the default board for a reason no reader could tell apart from "there are none" — with
+// ~1,976 undated tasks one filter away.
+// t() compares with ===, so the column lists are joined rather than passed as arrays.
+t('focus drops upcoming and unplanned',
+  boardColumnsFor('focus').map((c) => c.k).join(','),
+  'overdue,today,tomorrow,week,urgent');
+t('every other filter keeps all seven', boardColumnsFor('all').length, BOARD_COLS.length);
+t('active keeps all seven', boardColumnsFor('active').length, BOARD_COLS.length);
+// The guard that matters: the columns drawn must be exactly the ones the working set can
+// produce, or one of them is blank by construction again.
+{
+  const now = Date.parse('2026-08-25T06:00:00Z');
+  const mk = (id, due, priority) => ({ zohoTaskId: id, name: id, dueDate: due, progress: 0,
+    status: 'open', priority: priority || '', ownerName: 'Simran Teckchandani' });
+  const sample = [mk('a', '2026-08-01'), mk('b', '2026-08-25'), mk('c', '2026-08-26'),
+    mk('d', '2026-08-29'), mk('e', '2026-12-01', 'High'), mk('f', '2026-12-01'), mk('g', '')];
+  const produced = new Set(boardWorkingSet(sample, 'focus', now).map((x) => boardColumnFor(x, now)));
+  t('focus produces nothing outside its columns',
+    [...produced].filter((k) => !boardColumnsFor('focus').some((c) => c.k === k)).join(','), '');
+}
+
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+

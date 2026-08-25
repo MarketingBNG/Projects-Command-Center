@@ -15,7 +15,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ROSTER_TASKS_KEY } from '@/lib/cache';
 import { getSession } from '@/lib/auth';
-import { allowedOwnerEmails, canWrite, isManager, matchOwner } from '@/lib/roles';
+import { allowedOwnerEmails, canWrite, isManager } from '@/lib/roles';
+import { taskOwnerEmails } from '@/lib/task-scope';
 import { kvGet, kvPut } from '@/lib/redis';
 
 export const dynamic = 'force-dynamic';
@@ -68,13 +69,19 @@ export async function POST(request: NextRequest) {
     try {
       const raw = await kvGet(ROSTER_TASKS_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { tasks?: { id?: string | number; owners?: unknown[] }[] };
+        const parsed = JSON.parse(raw) as { tasks?: { id?: string | number; oe?: string; owners?: { e?: string }[] }[] };
         for (const t of parsed.tasks || []) {
-          const owners = (t.owners || []) as Parameters<typeof matchOwner>[0][];
-          const mine = owners.some((o) => {
-            const m = matchOwner(o);
-            return !!m?.email && emails.has(m.email.toLowerCase());
-          });
+          // taskOwnerEmails, NOT matchOwner. The swept record spells its owners
+          // { z, e, n, w } (lib/swept-task.ts) — matchOwner reads `email`/`name`/
+          // `full_name`, none of which exist on that shape, so it returned null for
+          // every owner of every task. `allowedIds` therefore stayed EMPTY and the
+          // drop on the merge loop below discarded a manager's entire drag payload,
+          // silently: the POST answered 200 with a count, the client kept its
+          // optimistic order, and the next poll put every row back. The unreadable-
+          // index fallback was written to fail closed and this made the normal path
+          // indistinguishable from it. One owner-email reader, shared with the
+          // visibility gate that already had to solve this.
+          const mine = taskOwnerEmails({ oe: t.oe, owners: t.owners }).some((e) => emails.has(e));
           if (mine && t.id != null) allowedIds.add(String(t.id));
         }
       }

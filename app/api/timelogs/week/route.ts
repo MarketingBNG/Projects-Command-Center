@@ -15,7 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
-import { kvGet, kvPut } from '@/lib/redis';
+import { kvGet, kvLock, kvPut } from '@/lib/redis';
 import { ALL_ROSTER } from '@/lib/roles';
 import { scopeTimelogPayload } from '@/lib/timelog-scope';
 import { readLeave } from '@/lib/leave';
@@ -24,6 +24,21 @@ import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
 export const dynamic = 'force-dynamic';
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// Cooldown on ?refresh=1, matching Zoho's own ~2-minute rate window.
+//
+// The recheck button behind that parameter has to stay open to EVERY user — its whole
+// purpose is that someone who logged at 09:30 is not stuck reading an accusation until
+// the 6h cache expires, and gating it to partners would remove the only recourse the
+// named person has. But an ungated cache bypass is an ungated 40-page Zoho walk: one
+// member holding the button down spends the whole firm's timelog budget, and the
+// endpoint that gets throttled next is this one, which then reports an incomplete sweep
+// and suppresses the alert for everybody. /api/roster-tasks closed the identical hole on
+// ?sweep=1 by restricting it; here the cooldown does the same job without taking the
+// recourse away. A refresh inside the window is answered from the cache, which at that
+// point is at most one window old, so the button still tells the truth.
+const REFRESH_COOLDOWN_S = 120;
+const REFRESH_LOCK_KEY = 'timelogs:week:refresh_cooldown';
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
@@ -36,14 +51,29 @@ export async function GET(request: NextRequest) {
   const days = Math.min(31, Math.max(1, parseInt(url.searchParams.get('days') || '7', 10)));
   const CACHE_KEY = `timelogs:week:${days}`;
 
-  if (url.searchParams.get('refresh') !== '1') {
+  const wantRefresh = url.searchParams.get('refresh') === '1';
+  // Claimed BEFORE the cache read so the decision is made once. kvLock is SET NX, so the
+  // first refresh in the window wins it and every later one is served from cache. It
+  // fails open with no store — no store means no cache either, and refusing the only
+  // path to data would be worse than a duplicate walk.
+  const mayRebuild = !wantRefresh || await kvLock(REFRESH_LOCK_KEY, REFRESH_COOLDOWN_S);
+
+  if (!wantRefresh || !mayRebuild) {
     const hit = await kvGet(CACHE_KEY);
     // Scope on the way OUT, not on the way in — see lib/timelog-scope.ts.
     if (hit) {
       return new NextResponse(scopeTimelogPayload(hit, viewer), {
-        status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'HIT' },
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          // Named, so a recheck that was answered from cache is distinguishable in the
+          // logs from one that actually re-read Zoho.
+          'X-Cache': mayRebuild ? 'HIT' : 'HIT-COOLDOWN',
+          ...(mayRebuild ? {} : { 'Retry-After': String(REFRESH_COOLDOWN_S) }),
+        },
       });
     }
+    // No cache to fall back on: a cold start must still build, cooldown or not.
   }
 
   let token = (await getAccessToken()).token;

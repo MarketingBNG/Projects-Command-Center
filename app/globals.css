@@ -212,7 +212,10 @@
   /* ── v27.40 swimlane board ─────────────────────────────────────────────── */
   .bd-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius2);background:var(--bg2)}
   .bd-grid{min-width:960px}
-  .bd-row{display:grid;grid-template-columns:180px repeat(7,1fr);border-top:1px solid var(--border);content-visibility:auto;contain-intrinsic-size:0 60px}
+  .bd-row{display:grid;/* --bd-cols is set on .bd-grid by components/views/Board.tsx, which sizes each
+     column by whether anything is actually in it — the fallback here is the old
+     even split, and is what renders if that property ever goes missing. */
+  grid-template-columns:var(--bd-cols,180px repeat(7,1fr));border-top:1px solid var(--border);content-visibility:auto;contain-intrinsic-size:0 60px}
   .bd-row.bd-head{position:sticky;top:0;z-index:2;background:var(--bg3);border-top:none;contain-intrinsic-size:0 34px}
 
   /* ── STATS ROW ── */

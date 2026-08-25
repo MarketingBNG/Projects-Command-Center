@@ -45,8 +45,11 @@ export const authOptions: NextAuthOptions = {
         console.log('[Auth] DENIED — domain not allowed:', domain);
         return false;
       }
-      // findUserByEmail already handles the bngadvisors↔usaindiacfo alias and the
-      // nidhi@ ↔ nidhi.jain@ local-part prefix case.
+      // findUserByEmail handles the bngadvisors↔usaindiacfo domain alias and explicit
+      // emailAliases entries. It does NOT do local-part prefix matching any more — that
+      // rule signed four real non-roster accounts in as roster members, one of them as
+      // a CONTROLLER. See the block comment under findUserByEmail in lib/roles.ts before
+      // reintroducing anything that guesses.
       const entry = findUserByEmail(email);
       if (!entry) {
         console.log('[Auth] DENIED — not on the roster:', email);
@@ -65,7 +68,13 @@ export const authOptions: NextAuthOptions = {
         token.team = entry.team || '';
         token.can_see = entry.can_see || [];
       } else {
+        // Off the roster now, whatever they were at sign-in. Clear the identity as well
+        // as the role: getSession() refuses a role-less session, and leaving a stale
+        // name/team on the token would put a removed person's team on any log line that
+        // reads it.
         token.role = null;
+        token.team = '';
+        token.can_see = [];
       }
       return token;
     },
@@ -91,10 +100,31 @@ export const authOptions: NextAuthOptions = {
 // the only way in, so nothing here can hand out an identity that did not come from a
 // real session. README says the same: "no shared password and no local bypass".
 
-/** The session, or null. The single source of identity for every API route. */
+/**
+ * The session, or null. The single source of identity for every API route.
+ *
+ * A session with NO ROLE is treated as no session at all. The jwt callback above
+ * re-reads the roster on every refresh and sets role to null when the address is gone,
+ * which is what makes "deleting a line is the revocation" true — but only if something
+ * acts on it. Nothing did: almost every route gates on `session?.user?.email` alone, so
+ * a removed person's existing JWT kept reading the board, the swept task index and the
+ * project→client map for the remaining life of the token (up to 8h). The write guards
+ * were safe by accident, because canWrite(null) is false; the READ paths were not.
+ *
+ * Returning null here fixes every caller at once rather than asking ~10 routes to each
+ * remember a second check. Every roster entry carries a role, so no legitimate user is
+ * refused by this.
+ */
 export async function getSession() {
   const { getServerSession } = await import('next-auth');
-  return (await getServerSession(authOptions)) as { user: CurrentUser } | null;
+  const session = (await getServerSession(authOptions)) as { user: CurrentUser } | null;
+  if (!session?.user?.role) {
+    if (session?.user?.email) {
+      console.log('[Auth] session REFUSED — no longer on the roster:', session.user.email);
+    }
+    return null;
+  }
+  return session;
 }
 
 // WRITE_ROLES and canWrite() moved to lib/roles.ts. They were here, and this module is

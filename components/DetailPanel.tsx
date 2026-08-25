@@ -15,7 +15,9 @@
 import { useEffect, useState } from 'react';
 import { ActionButton } from '@/components/ui/action';
 import { CloseX } from './SettingsPanel';
-import { normStat, progColor, statLabel } from '@/lib/format';
+import { motion, useReducedMotion } from 'motion/react';
+import { MOVE, when } from '@/lib/motion';
+import { decodeEntities, normStat, progColor, statLabel } from '@/lib/format';
 import { canWrite, isFullAccess } from '@/lib/roles';
 import { toIsoDate } from '@/lib/zoho-date';
 import Timeline from './Timeline';
@@ -40,9 +42,10 @@ export default function DetailPanel({
   user: CurrentUser;
   crmUrl?: string;
   onClose: () => void;
-  onSave: (patch: { progress: number; status: string; description: string; dueDate: string }) => void;
+  onSave: (patch: { progress: number; description: string; dueDate: string }) => void;
   onToggleUrgent: (task: Task) => void;
 }) {
+  const still = useReducedMotion();
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('open');
   const [notes, setNotes] = useState('');
@@ -93,7 +96,7 @@ export default function DetailPanel({
           status: String(t.st || ''),
           progress: Number(t.pc ?? 0),
           due: String(t.due || ''),
-          owner: String(t.on || ''),
+          owner: decodeEntities(t.on),   // live read, so not covered by fromSwept
         });
       })
       // Silent on failure, by design. The cached record is still perfectly usable and a
@@ -156,10 +159,28 @@ export default function DetailPanel({
   return (
     // .open is KEPT as a marker class — it carries no styling now, but AppShell reads
     // it to decide whether a panel is open (see the note above).
-    <div
+    // Animated with motion, and deliberately NOT converted to a shadcn Sheet.
+    //
+    // A Sheet is an overlay: it would float over the board and dim it. This panel is a
+    // flex sibling that PUSHES the content, which is the behaviour the app is built
+    // around — you keep reading the list while editing a task, and the board reflows
+    // rather than disappearing behind a scrim. Two things also depend on this element
+    // existing in the layout, not in a portal: AppShell asks
+    // document.getElementById('detail-panel')?.classList.contains('open') to decide
+    // whether to pause the 30s refresh, and Shortcuts.tsx treats the same state as an
+    // overlay so single-key shortcuts stop reaching the board.
+    //
+    // So: width + x, from 0 to 400. Animating width alone would reflow the board on
+    // every frame; x alone would slide it in over the content it is supposed to be
+    // making room for. Together the content moves once, smoothly, and lands where the
+    // static layout would have put it.
+    <motion.div
       id="detail-panel"
-      className="open flex w-[400px] min-w-[400px] flex-col overflow-hidden
+      className="open flex flex-col overflow-hidden
         border-l border-[var(--border)] bg-[var(--bg2)]"
+      initial={still ? false : { width: 0, x: 24, opacity: 0 }}
+      animate={{ width: 400, minWidth: 400, x: 0, opacity: 1 }}
+      transition={when(still, MOVE)}
     >
       <div className="flex items-start gap-2 border-b border-[var(--border)] px-[18px] py-[14px]">
         <div className="flex-1 text-[14px] font-semibold leading-[1.4] text-[var(--text)]" id="dp-title">
@@ -213,9 +234,16 @@ export default function DetailPanel({
         <div className="mb-[18px]">
           <DpH4>Details</DpH4>
           <div className="grid grid-cols-2 gap-1.5" id="dp-meta">
+            {/* Read-only, and now LOOKS read-only. These six tiles were drawn with
+                `border border-[var(--border)] bg-[var(--bg3)]` — byte-for-byte the
+                styling of #dp-due and #dp-notes, the two fields in this panel that
+                genuinely are editable. Six text labels wearing a text input's clothes
+                invite a click that does nothing. Same tokens, different shape: no
+                border, a flat inset panel and a rule down the left, so the editable
+                fields below are the only bordered boxes in the flyout. */}
             {meta.map((i) => (
-              <div key={i.l} className="rounded-[var(--radius)] border border-[var(--border)]
-                bg-[var(--bg3)] px-2.5 py-2">
+              <div key={i.l} className="rounded-r-[var(--radius)] border-l-2
+                border-[var(--border)] bg-[var(--bg)]/40 px-2.5 py-2">
                 <div className="mb-0.5 text-[10px] text-[var(--text3)]">{i.l}</div>
                 <div className="text-[13px] font-medium text-[var(--text)]">
                   {i.link
@@ -269,11 +297,41 @@ export default function DetailPanel({
           </div>
         </div>
 
+        {/* READ-ONLY, for everyone, including a partner — and that is the fix, not an
+            oversight. This select was editable and Save never sent it: saveDetail in
+            AppShell.tsx takes the value and puts nothing on the wire, because Zoho's
+            `custom_status` parameter wants the portal's status ID and this app only
+            holds the slug. The old changeStatus() that sent the NAME was removed for
+            exactly that reason — it returned 200, wrote nothing, and toasted "Status
+            updated". Leaving the control enabled reinstated that lie one layer up: pick
+            "Blocked", press Sync, read "Saved to Zoho", and the portal still says Open.
+            An affordance is a promise, so this shows the current status and says where to
+            change it.
+
+            WHAT RE-ENABLING IT NEEDS, probed 24 Aug 2026 so nobody repeats the hunt:
+              * The list is PORTAL-level, not per-project, and lives at
+                  GET /api/v3/portal/{portalId}/tasks/statuses          -> 200
+                It returns 22 rows of { id, name, STATUSID, STATUSNAME, value }. One
+                fetch serves the whole app, so it caches like /api/projects/meta rather
+                than costing a call per task. Every per-project spelling 404s:
+                /projects/{pid}/tasks/customstatus, /projects/{pid}/taskstatus,
+                /projects/{pid}/statuses, /portal/{p}/settings/taskstatus and the v1
+                /restapi/.../customstatus/ forms were all tried and all return
+                URL_RULE_NOT_CONFIGURED.
+              * That list does NOT carry is_closed_type — only the status object ON a
+                task does. So it cannot tell an open status from a closed one, and a
+                dropdown built from it alone would happily offer "Cancelled" next to
+                "Open" with nothing marking which one closes the task.
+              * The write parameter is `custom_status=<id>`. STILL UNVERIFIED: confirming
+                it needs a real status change and revert on a live task, because writing
+                the SAME value back cannot distinguish "accepted" from "silently
+                ignored" — which is precisely the bug this control had. Do not wire the
+                dropdown until that write is probed, or the silent no-op returns. */}
         <div className="mb-[18px]">
           <DpH4>Status</DpH4>
           <select
-            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none px-2.5 py-[7px] text-[13px] [&>option]:bg-[var(--bg3)]" id="dp-status" value={status} disabled={!canEdit}
-            onChange={(e) => setStatus(e.target.value)}
+            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] px-2.5 py-[7px] text-[13px] opacity-70 [&>option]:bg-[var(--bg3)]" id="dp-status" value={status} disabled
+            aria-readonly="true"
           >
             <option value="open">Open</option>
             <option value="inprogress">In Progress</option>
@@ -281,6 +339,10 @@ export default function DetailPanel({
             <option value="blocked">Blocked</option>
             <option value="done">Done</option>
           </select>
+          <div className="mt-1 text-[11px] leading-[1.5] text-[var(--text3)]">
+            Status is read-only here — change it in Zoho Projects (↗ Open in Zoho). This
+            portal has fifteen statuses and Zoho identifies them by id, not by name.
+          </div>
         </div>
 
         <div className="mb-[18px]">
@@ -328,7 +390,7 @@ export default function DetailPanel({
           </div>
         )}
         {canEdit && task.zohoTaskId && (
-          <ActionButton look="primary" onClick={() => onSave({ progress, status, description: notes, dueDate })}>
+          <ActionButton look="primary" onClick={() => onSave({ progress, description: notes, dueDate })}>
             ⬆ Sync to Zoho
           </ActionButton>
         )}
@@ -349,7 +411,7 @@ export default function DetailPanel({
         )}
         <ActionButton onClick={onClose}>Close</ActionButton>
       </div>
-    </div>
+    </motion.div>
   );
 }
 

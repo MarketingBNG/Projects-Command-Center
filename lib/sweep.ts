@@ -21,6 +21,14 @@ const LOCKED_RETRY_MS = 8_000;   // someone else is sweeping — poll for their 
 // (see CHUNK_BUDGET_MS in the route), so it covers ~12 pages on Vercel and a full
 // 158-page sweep is ~14 passes, not ~7. 40 keeps roughly 3x headroom for a slow day.
 const MAX_CHUNKS = 40;
+// Separate ceiling for the "someone else is sweeping" branch, which does NOT consume a
+// chunk (see the 202 handler). Without one, `chunk--` made that branch a loop with no
+// exit condition of its own: a lock the server never released — a wedged key, a chunk
+// killed after taking it, a peer tab paused mid-sweep — left this polling every 8s for
+// the life of the page, indefinitely, with the UI stuck on "Another session is building
+// the index…". 60 waits is ~8 minutes, comfortably longer than a chunk plus the 120s
+// lock TTL, and then it reports rather than hanging.
+const MAX_LOCK_WAITS = 60;
 
 export interface SweepProgress {
   /** 1-based chunk number this client has attempted. */
@@ -47,6 +55,7 @@ export async function runSweep(
   signal?: AbortSignal,
 ): Promise<SweepResult> {
   let found = 0;
+  let lockWaits = 0;
 
   for (let chunk = 1; chunk <= MAX_CHUNKS; chunk++) {
     if (signal?.aborted) return { ok: false, error: 'Cancelled.' };
@@ -63,6 +72,13 @@ export async function runSweep(
     if (r.status === 202) {
       const d = await r.json().catch(() => ({}));
       found = d?.progress?.found ?? found;
+      if (++lockWaits > MAX_LOCK_WAITS) {
+        return {
+          ok: false,
+          error: 'Another session has held the index build for several minutes without '
+            + 'finishing. Wait for the scheduled sync, or check /api/health.',
+        };
+      }
       onProgress({ chunk, found, waiting: true, message: 'Another session is building the index…' });
       await sleep(LOCKED_RETRY_MS, signal);
       chunk--;   // that attempt did no work, so it does not count against MAX_CHUNKS

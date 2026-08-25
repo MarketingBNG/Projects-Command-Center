@@ -9,7 +9,7 @@
 
 import { NextResponse } from 'next/server';
 import { kvGet, redis } from '@/lib/redis';
-import { hasDb, prisma } from '@/lib/prisma';
+import { dbConfigError, hasDb, prisma } from '@/lib/prisma';
 import { lastRefreshError } from '@/lib/zoho';
 
 export const dynamic = 'force-dynamic';
@@ -32,9 +32,18 @@ export async function GET() {
   // is invisible from the UI, and the cost of not noticing is a thin audit log.
   let dbReachable: boolean | null = null;
   if (dbConfigured) {
-    try { await prisma()!.$queryRaw`SELECT 1`; dbReachable = true; }
-    catch { dbReachable = false; }
+    // No `!`. prisma() returns null for a DATABASE_URL it cannot speak, and the non-null
+    // assertion turned that into a TypeError that the catch below recorded as
+    // "unreachable" — which sends whoever reads this page to check the network for what
+    // is a typo in an environment variable. dbConfigError() names the real fault.
+    const db = prisma();
+    if (!db) dbReachable = false;
+    else {
+      try { await db.$queryRaw`SELECT 1`; dbReachable = true; }
+      catch { dbReachable = false; }
+    }
   }
+  const dbConfigFault = dbConfigError();
 
   // The access token is no longer stored — it is minted per request and lives only
   // in the outgoing Authorization header (see lib/zoho.ts). So there is nothing to
@@ -56,6 +65,7 @@ export async function GET() {
   // Plain-English verdict so a non-developer can read this page and act.
   let verdict: string;
   if (!ready)           verdict = 'Vercel setup incomplete — check the false values below.';
+  else if (dbConfigFault) verdict = `CONFIG ERROR: DATABASE_URL is set but unusable (${dbConfigFault}). Leave edits will be refused and the audit log is falling back to Redis. This is a configuration fault, not a database outage.`;
   else if (dbReachable === false) verdict = 'DEGRADED: the database is unreachable. Leave edits will be refused and the audit log is falling back to Redis.';
   else if (isStale)     verdict = `STALE: the dashboard has not successfully fetched Zoho data for ${ageMin} minutes. It may still be showing old data as if it were live.`;
   else if (canSelfHeal) verdict = 'Healthy — a refresh token is set, so every request can mint its own Zoho token.';
@@ -71,6 +81,10 @@ export async function GET() {
       store_bound:          hasKv,
       database_configured:  dbConfigured,
       database_reachable:   dbReachable,
+      // Distinguishes "never configured" from "configured wrongly" from "configured and
+      // unreachable". All three leave prisma() null; only the middle one is fixed by
+      // editing an env var.
+      database_config_error: dbConfigFault,
       google_oauth_set:     hasGoogle,
       nextauth_secret_set:  hasSecret,
       client_id_set:        hasId,
