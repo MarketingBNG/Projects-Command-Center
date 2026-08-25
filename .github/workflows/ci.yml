@@ -24,10 +24,10 @@ jobs:
       # never actually run, and a push that broke a test went red for the wrong reason
       # and got ignored.
       #
-      # Pinned here rather than in .nvmrc on purpose: .nvmrc also sets the Vercel build
-      # runtime, and changing what serves the live app is a separate decision from making
-      # the tests executable. Node 20 left maintenance in April 2026 and that bump is
-      # worth doing — deliberately, not as a side effect of fixing CI.
+      # Pinned here rather than read from .nvmrc so the version CI runs on is stated
+      # where CI can be read. .nvmrc and engines.node now agree with it (22): .nvmrc is
+      # what `nvm use` picks up locally, and engines.node is what Vercel actually reads —
+      # NOT .nvmrc, which an earlier version of this comment had wrong.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
