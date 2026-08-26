@@ -63,6 +63,22 @@ export interface SweptTask {
    * real value here, not a missing one.
    */
   ct: string; bt: string;
+  /**
+   * v30 (integrity engine): the two fields that make a mark defensible.
+   *
+   * `co` is completed_on — present on closed tasks only. On-time is judged by comparing
+   * it against the baseline due date, in IST: an evening close at 20:00Z is 01:30 IST the
+   * NEXT day, so comparing the raw UTC stamp would quietly count a late close as on-time,
+   * and a scorecard that errs toward "on-time" is still a lying scorecard.
+   *
+   * `dept` is department, and it exists so a standard time can be department-specific —
+   * "GST filing" does not mean the same amount of work in two different teams.
+   *
+   * Both are a SHAPE CHANGE: a snapshot swept before this field existed has them absent,
+   * which is why the integrity pass refuses to run against an old accumulator rather than
+   * reading the gap as "no completion date" (see SWEEP_SHAPE_STALE).
+   */
+  co: string; dept: string;
 }
 
 /**
@@ -141,5 +157,9 @@ export function toSweptTask(
     ah: t.budget_info?.hourly_budget_info?.actual_hours || '',
     ct: t.created_time || '',
     bt: t.billing_type || '',
+    // v30. Zoho omits the date keys entirely when unset rather than sending null, so an
+    // absent completed_on is '' here and reads as "not closed" — which is correct.
+    co: t.completed_on || '',
+    dept: t.department || '',
   };
 }

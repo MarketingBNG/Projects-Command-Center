@@ -41,7 +41,7 @@ export const AUDIT_TTL = 90 * 24 * 60 * 60;
  * task denied) and priority-order silently drops a manager's whole drag payload. A
  * shape change must move all three at once or it moves none.
  */
-export const ROSTER_TASKS_KEY = 'roster_tasks:v2';
+export const ROSTER_TASKS_KEY = 'roster_tasks:v3';
 
 export const cacheKey = (subPath: string, search: string) => 'zohocache:' + subPath + search;
 export const staleKey = (subPath: string, search: string) => 'zohostale:' + subPath + search;

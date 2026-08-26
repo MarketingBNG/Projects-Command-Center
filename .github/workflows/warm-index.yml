@@ -46,6 +46,18 @@ on:
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      restart:
+        description: >-
+          Discard any part-built sweep and rebuild from page 1. Not normally needed: a change
+          to the stored task shape bumps the cache key (roster_tasks:v3), so the old value
+          simply misses and the sweep rebuilds on its own. This is here for the case the key
+          bump does not cover — a part-built accumulator of the CURRENT version that is known
+          to be bad — because resuming one mixes good and bad records into a set that is
+          half-right, which this project has twice learned is worse than one plainly
+          incomplete. Applies to the FIRST call only; see below.
+        type: boolean
+        default: false
 
 # Two runs sweeping at once would fight over Zoho's 100-request/2-minute budget. At a
 # 30-minute cadence against a ~12-minute sweep that is no longer hypothetical — a slow
@@ -65,6 +77,7 @@ jobs:
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RESTART: ${{ inputs.restart }}
         run: |
           set -euo pipefail
           if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
@@ -72,11 +85,21 @@ jobs:
             exit 1
           fi
 
+          # restart applies to the TRIGGER CALL ONLY, and this is not a detail: ?restart=1
+          # clears the accumulator and the cursor, so sending it on every chunk would wipe the
+          # work in progress each time and the sweep would never finish. The route's own
+          # self-continuation does not carry the flag forward, so one call is exactly right.
+          RESTART_Q=""
+          if [ "${RESTART:-false}" = "true" ]; then
+            RESTART_Q="&restart=1"
+            echo "::warning::restart requested — discarding any part-built sweep and rebuilding from page 1."
+          fi
+
           # THE TRIGGER. One call, then read what the route says it is doing.
           #   ready:true    -> the index was already fresh; nothing to do.
           #   chaining:true -> the route is continuing itself. Leave it to it and exit.
           # Either way the runner stops here, which is the whole point.
-          first=$(curl -sS --max-time 120             -H "Authorization: Bearer $CRON_SECRET"             "$APP_URL/api/roster-tasks?sweep=1") || {
+          first=$(curl -sS --max-time 120             -H "Authorization: Bearer $CRON_SECRET"             "$APP_URL/api/roster-tasks?sweep=1${RESTART_Q}") || {
               echo "::error::the trigger call failed"; exit 1; }
 
           if [ "$(printf '%s' "$first" | jq -r '.ready // false')" = "true" ]; then
@@ -85,9 +108,36 @@ jobs:
             exit 0
           fi
 
+          # THE CHECK THAT WAS MISSING. Exiting on chaining:true trusts the route's
+          # INTENTION to continue, which is not evidence that it ever did. From 26 Aug
+          # 2026 the chain was dying on its first hop and every run here was still
+          # green: the sweep crawled one chunk per cron, a 158-page refresh took two
+          # hours instead of thirteen minutes, and the board sat two hours stale with
+          # nothing red anywhere. /api/health does not catch it either — it watches
+          # last_data_ok (any successful Zoho call), not the snapshot's build time.
+          #
+          # snapshotAgeMin is the age of the last COMPLETED sweep, so it costs no extra
+          # runner minutes to check — the trigger call already returns it. Mid-sweep age
+          # is normal; age past one board-fresh window means the chain is not landing.
+          # 75 minutes is BOARD_FRESH_MS in lib/freshness.ts, so this goes red as the
+          # pill leaves green rather than after partners see the stale banner at 135.
+          STALE_LIMIT_MIN=75
+
+          age=$(printf '%s' "$first" | jq -r '.snapshotAgeMin // "null"')
+          check_age() {
+            if [ "$age" = "null" ]; then
+              echo "::warning::no completed sweep on record yet (snapshotAgeMin absent) — cannot judge whether the chain is landing."
+            elif [ "$age" -gt "$STALE_LIMIT_MIN" ]; then
+              echo "::error::the last COMPLETED sweep is ${age}m old (limit ${STALE_LIMIT_MIN}m). A sweep is in progress, so triggering works — the self-continuation is not finishing it, and the board is being refreshed one chunk per cron. Check the [RosterSweep] chain lines in the Vercel logs."
+              return 1
+            else
+              echo "Last completed sweep: ${age}m old."
+            fi
+          }
+
           if [ "$(printf '%s' "$first" | jq -r '.chaining // false')" = "true" ]; then
             echo "Chunk done at page $(printf '%s' "$first" | jq -r '.nextPage // "?"'); the route is continuing itself. Exiting."
-            exit 0
+            if check_age; then exit 0; else exit 1; fi
           fi
 
           # locked:true means a sweep started by an earlier trigger — or by a browser —
@@ -97,7 +147,9 @@ jobs:
           # this keeps one run from shadowing a sweep that is already in hand.
           if [ "$(printf '%s' "$first" | jq -r '.locked // false')" = "true" ]; then
             echo "Another sweep already holds the lock; it is driving itself. Exiting."
-            exit 0
+            # Same check, same reason: standing down for a sweep that never finishes is
+            # the failure, and this branch is where we would otherwise never notice.
+            if check_age; then exit 0; else exit 1; fi
           fi
 
           echo "::warning::the route is not self-continuing (chaining:false) — driving the sweep from here instead."

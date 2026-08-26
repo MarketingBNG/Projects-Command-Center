@@ -32,15 +32,22 @@ import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-// v2, not v1. The stored record gained fields (start date, subtask parentage,
-// milestone/tasklist, actual hours) and a v1 payload read as v2 would look complete
-// while every new field was undefined — a half-right set, which this file has already
-// learned is worse than one that is plainly absent. A new key makes that impossible:
-// the old value simply misses and the sweep rebuilds. Same reason ACC/CUR move with
-// it — a part-built v1 accumulator must not be resumed into a v2 sweep.
+// v3, not v2 (and v2, not v1 before it). The stored record gained fields — v2 added start
+// date, subtask parentage, milestone/tasklist and actual hours; v3 adds completed_on and
+// department for the integrity engine — and an older payload read as the current version
+// would look complete while every new field was undefined. A half-right set is worse than
+// one that is plainly absent, which this file has learned twice. A new key makes it
+// impossible: the old value simply misses and the sweep rebuilds. ACC/CUR move with it for
+// the same reason — a part-built v2 accumulator must not be resumed into a v3 sweep, or
+// half the tasks carry a completion date and half do not, with nothing to say which.
 const DATA_KEY = ROSTER_TASKS_KEY;
-const ACC_KEY = 'roster_sweep:acc:v2';
-const CUR_KEY = 'roster_sweep:cursor:v2';
+const ACC_KEY = 'roster_sweep:acc:v3';
+// Just the completion time of the last FULL sweep, kept apart from the snapshot itself
+// so a caller can ask "how fresh is the board" without pulling several megabytes of
+// tasks to read one timestamp. Written only on complete:true — a part-built sweep must
+// not be able to make the board look fresher than it is.
+const BUILT_KEY = 'roster_tasks:v3:built';
+const CUR_KEY = 'roster_sweep:cursor:v3';
 const LOCK_KEY = 'roster_sweep:lock';
 // A CEILING, not a target. What actually ends a chunk is the time budget below.
 //
@@ -127,6 +134,25 @@ function isKeyedCaller(request: NextRequest): boolean {
 const MAX_CHAIN = 30;
 const CHAIN_PAUSE_MS = 5_000;
 
+// DISPATCH, DO NOT WAIT (26 Aug 2026). The hop used to `await` the next chunk's full
+// response, and the next chunk takes as long as this one did. By the time a hop is
+// dispatched this invocation has already spent ~45s of its 60s (CHUNK_BUDGET_MS plus
+// the Redis writes plus CHAIN_PAUSE_MS), so awaiting a ~45s reply could only ever end
+// one way: the platform kills the invocation mid-await. The `catch` never runs — the
+// whole function is gone — so a chain that died left no trace in the logs at all, and
+// warm-index.yml had already exited on `chaining:true` and reported success.
+//
+// Measured effect: sweeps advanced ~12 pages per 30-minute cron instead of chaining,
+// so a 158-page refresh took ~2 hours rather than ~13 minutes and the board sat two
+// hours stale while every check was green (runs 32928015399 stopped at page 20 and
+// 32930902432 at page 72, 46 minutes apart).
+//
+// We only need the request to LEAVE this machine — the next chunk is a separate
+// invocation and runs to completion on its own. So race the fetch against a short
+// dispatch window and let go. The fetch is deliberately NOT aborted: cancelling it
+// would be the one thing that could take the hop down with us.
+const HOP_DISPATCH_MS = 3_000;
+
 function continueSweep(request: NextRequest, chain: number) {
   const secret = (process.env.CRON_SECRET || '').trim();
   if (!secret) return;                       // nothing to authenticate the next hop with
@@ -135,18 +161,20 @@ function continueSweep(request: NextRequest, chain: number) {
   next.searchParams.set('chain', String(chain + 1));
   after(async () => {
     await new Promise((r) => setTimeout(r, CHAIN_PAUSE_MS));
-    try {
-      const r = await fetch(next.toString(), {
-        headers: { Authorization: `Bearer ${secret}` },
-        cache: 'no-store',
-      });
-      console.log(`[RosterSweep] chain ${chain + 1} -> HTTP ${r.status}`);
-    } catch (e) {
-      // Swallowed deliberately. The chain is an optimisation; warm-index.yml is still
-      // driving and will finish the sweep. A throw here would only fail a response that
-      // has already been sent.
-      console.log(`[RosterSweep] chain ${chain + 1} failed: ${(e as Error).message}`);
-    }
+    const hop = fetch(next.toString(), {
+      headers: { Authorization: `Bearer ${secret}` },
+      cache: 'no-store',
+    }).then(
+      (r) => console.log(`[RosterSweep] chain ${chain + 1} -> HTTP ${r.status}`),
+      // Swallowed deliberately. The chain is an optimisation; the next cron trigger
+      // still advances the sweep. A throw here would only fail a response that has
+      // already been sent.
+      (e) => console.log(`[RosterSweep] chain ${chain + 1} failed: ${(e as Error).message}`),
+    );
+    // Whichever comes first. A hop that replies fast is logged; one that takes as long
+    // as a chunk is left running while we return, which is the point.
+    await Promise.race([hop, new Promise((r) => setTimeout(r, HOP_DISPATCH_MS))]);
+    console.log(`[RosterSweep] chain ${chain + 1} dispatched`);
   });
 }
 
@@ -242,8 +270,12 @@ export async function GET(request: NextRequest) {
   // client polls until the winner finishes.
   if (!(await kvLock(LOCK_KEY, LOCK_TTL))) {
     const cur = await kvGet(CUR_KEY);
+    // Reported here too: the caller stands down on this branch, so this is its only
+    // chance to notice that the sweep it is standing down for is not finishing.
+    const lockedBuilt = await kvGet(BUILT_KEY);
     return NextResponse.json({
       ready: false, complete: false, locked: true,
+      snapshotAgeMin: lockedBuilt ? Math.round((Date.now() - Number(lockedBuilt)) / 60000) : null,
       // Said explicitly: THIS call is not chaining, but the sweep holding the lock is
       // carrying its own chain, so the caller should stand down rather than start
       // driving. Without this the field is simply absent here, and warm-index.yml read
@@ -370,12 +402,21 @@ export async function GET(request: NextRequest) {
       },
     });
     await kvPut(DATA_KEY, payload, DATA_TTL);
+    await kvPut(BUILT_KEY, String(Date.now()), DATA_TTL);
     await kvDelete(ACC_KEY);
     await kvDelete(CUR_KEY);
     await kvDelete(LOCK_KEY);
     console.log(`[RosterSweep] COMPLETE — ${tasks.length} tasks, ${projects.length} projects, ${page} pages`);
     return new NextResponse(payload, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'BUILT' } });
   }
+
+  // How stale the board is WHILE this sweep runs. warm-index.yml checks it on the
+  // trigger call: mid-sweep is normal, but a snapshot older than a couple of cron
+  // cycles means the chain is not landing and each cron is doing one chunk of fourteen
+  // — the failure that used to report success. /api/health cannot see this, because it
+  // watches last_data_ok (any successful Zoho call) and not the snapshot's build time.
+  const builtRaw = await kvGet(BUILT_KEY);
+  const snapshotAgeMin = builtRaw ? Math.round((Date.now() - Number(builtRaw)) / 60000) : null;
 
   await kvPut(ACC_KEY, JSON.stringify(acc), 6 * 60 * 60);
   await kvPut(CUR_KEY, JSON.stringify({ nextPage: page, found: Object.keys(acc).length }), 6 * 60 * 60);
@@ -393,6 +434,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     ready: false, complete: false, nextPage: page, resumeWarning: sweepResumeWarning,
+    snapshotAgeMin,
     scannedThisChunk: scanned, rosterTasksSoFar: Object.keys(acc).length,
     // Named so a stalled sweep can be told from a merely time-boxed one in the logs.
     budgetHit,
