@@ -43,6 +43,29 @@ export const AUDIT_TTL = 90 * 24 * 60 * 60;
  */
 export const ROSTER_TASKS_KEY = 'roster_tasks:v3';
 
+/**
+ * When the last FULL sweep completed, as epoch ms. Kept apart from the snapshot itself so a
+ * caller can ask "how fresh is the board" without pulling several megabytes of tasks to read
+ * one timestamp.
+ *
+ * Lives here rather than in the sweep route because /api/health reads it as well: the sweep
+ * writes it, health judges it, and a key defined privately in one of them is how those two
+ * drift apart.
+ */
+export const ROSTER_BUILT_KEY = 'roster_tasks:v3:built';
+
+/**
+ * The last time we successfully got real data out of Zoho, epoch ms. Written by BOTH the
+ * per-request board reads (app/api/zoho) and the sweep (app/api/roster-tasks).
+ *
+ * The sweep was added as a writer on 26 Aug 2026 and the omission was not cosmetic: the sweep
+ * is now the main Zoho reader, so /api/health could sit at "STALE for 141 minutes" — climbing
+ * — straight through a sweep that had just read 158 pages and 6,816 tasks perfectly. An
+ * external monitor watching that endpoint would have paged someone about a system that was
+ * working, which is the same class of error as the founding incident in reverse.
+ */
+export const LAST_DATA_OK_KEY = 'last_data_ok';
+
 export const cacheKey = (subPath: string, search: string) => 'zohocache:' + subPath + search;
 export const staleKey = (subPath: string, search: string) => 'zohostale:' + subPath + search;
 

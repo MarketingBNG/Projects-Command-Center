@@ -98,5 +98,39 @@ ok('partner is told they can refresh',
 ok('a member is not told to do something they cannot',
    !/partner opens the board/.test(freshnessDisplay(NOW - (BOARD_STALE_MS + 1000), null, false, NOW).banner.text));
 
+// -- /api/health must judge the SNAPSHOT, not only Zoho reachability ----------
+//
+// The gap this guards, observed live on 26 Aug 2026: health reported "STALE ... 141 minutes",
+// climbing, while a sweep was reading 158 pages and 6,816 tasks perfectly -- because
+// last_data_ok was written only by the per-request board reads and never by the sweep. The
+// mirror-image failure is the one that matters more: the sweep chain died, the board sat two
+// hours stale, and health said nothing at all.
+//
+// A grep, because the two facts must stay two facts. The threshold is asserted against
+// BOARD_STALE_MS so health and the banner can never disagree about what "stale" means.
+console.log('\n=== /api/health watches the snapshot too ===');
+{
+  const { readFileSync } = await import('node:fs');
+  const health = readFileSync('app/api/health/route.ts', 'utf8');
+  const sweep = readFileSync('app/api/roster-tasks/route.ts', 'utf8');
+  const cache = readFileSync('lib/cache.ts', 'utf8');
+
+  ok('the keys are shared, not re-declared per route',
+     /ROSTER_BUILT_KEY/.test(cache) && /LAST_DATA_OK_KEY/.test(cache));
+  ok('the SWEEP stamps last_data_ok -- it is the main Zoho reader',
+     /kvPut\(LAST_DATA_OK_KEY/.test(sweep));
+  ok('and only when it actually read rows, never on an empty chunk',
+     /scanned > 0\) await kvPut\(LAST_DATA_OK_KEY/.test(sweep));
+  ok('health reads the snapshot build time', /ROSTER_BUILT_KEY/.test(health));
+  ok('the snapshot threshold comes from BOARD_STALE_MS, so it cannot drift from the banner',
+     /BOARD_STALE_MS \/ 60000/.test(health));
+  ok('a stale snapshot fails the endpoint, not just the copy', /!snapshotStale/.test(health));
+  ok('the two conditions have DIFFERENT verdicts -- the fix is in a different place',
+     /STALE BOARD/.test(health) && /Warm task index workflow/.test(health));
+  ok('a never-built snapshot is not called stale (first deploy, or a shape change)',
+     /snapshotAgeMin !== null && snapshotAgeMin > SNAPSHOT_STALE_AFTER_MIN/.test(health));
+  ok('the age is reported, not just the boolean', /snapshot_age_minutes/.test(health));
+}
+
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

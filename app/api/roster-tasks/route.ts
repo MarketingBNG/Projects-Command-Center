@@ -22,7 +22,9 @@
 
 import { after, NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
-import { ROSTER_TASKS_KEY, ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
+import {
+  LAST_DATA_OK_KEY, ROSTER_BUILT_KEY, ROSTER_TASKS_KEY, ZOHO_PORTAL_ID, ZOHO_V3_BASE,
+} from '@/lib/cache';
 import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
 import { ALL_ROSTER, isFullAccess } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
@@ -46,7 +48,7 @@ const ACC_KEY = 'roster_sweep:acc:v3';
 // so a caller can ask "how fresh is the board" without pulling several megabytes of
 // tasks to read one timestamp. Written only on complete:true — a part-built sweep must
 // not be able to make the board look fresher than it is.
-const BUILT_KEY = 'roster_tasks:v3:built';
+const BUILT_KEY = ROSTER_BUILT_KEY;
 const CUR_KEY = 'roster_sweep:cursor:v3';
 const LOCK_KEY = 'roster_sweep:lock';
 // A CEILING, not a target. What actually ends a chunk is the time budget below.
@@ -382,6 +384,16 @@ export async function GET(request: NextRequest) {
     }
     if (list.length < 200) { complete = true; break; }
   }
+
+  // ZOHO WAS REACHED. Stamped on every chunk that actually read rows, not only on
+  // completion: a 14-chunk sweep is 14 proofs that the token works and Zoho is answering, and
+  // /api/health should say so throughout rather than only at the end. Written before the
+  // completion branch below so both paths get it.
+  //
+  // This is the fix for health reporting "STALE for 141 minutes", climbing, while this very
+  // sweep was reading 158 pages successfully — /api/zoho was the only writer, so a board
+  // nobody had opened looked like a board that could not reach Zoho.
+  if (scanned > 0) await kvPut(LAST_DATA_OK_KEY, String(Date.now()), DATA_TTL);
 
   if (complete) {
     const tasks = Object.values(acc);

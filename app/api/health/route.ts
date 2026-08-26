@@ -9,6 +9,8 @@
 
 import { NextResponse } from 'next/server';
 import { kvGet, redis } from '@/lib/redis';
+import { LAST_DATA_OK_KEY, ROSTER_BUILT_KEY } from '@/lib/cache';
+import { BOARD_STALE_MS } from '@/lib/freshness';
 import { dbConfigError, hasDb, prisma } from '@/lib/prisma';
 import { lastRefreshError } from '@/lib/zoho';
 
@@ -17,6 +19,18 @@ export const dynamic = 'force-dynamic';
 // The browser polls every 15 min and the primary cache is 14 min, so anything beyond
 // ~90 min means nobody is successfully reaching Zoho.
 const STALE_AFTER_MIN = 90;
+
+/**
+ * The board is only ever as fresh as the last COMPLETED sweep, so that age is a first-class
+ * check here and not a detail — and it is the SAME threshold the banner uses (BOARD_STALE_MS
+ * in lib/freshness.ts), because a monitor that disagrees with what the partners are looking at
+ * is worse than no monitor.
+ *
+ * Added 26 Aug 2026. This endpoint watched only last_data_ok, which no sweep wrote, so it
+ * could not see the failure that actually happened: the sweep self-continuation died, the
+ * board sat two hours stale, and health said nothing about it either way.
+ */
+const SNAPSHOT_STALE_AFTER_MIN = Math.round(BOARD_STALE_MS / 60000);
 
 export async function GET() {
   const hasKv = !!redis();
@@ -57,10 +71,24 @@ export async function GET() {
   // cache is not one.
   const ready = hasKv && dbConfigured && hasId && hasSec && hasGoogle && hasSecret;
 
-  const lastOkRaw = hasKv ? await kvGet('last_data_ok') : null;
+  const lastOkRaw = hasKv ? await kvGet(LAST_DATA_OK_KEY) : null;
   const lastOk = lastOkRaw ? Number(lastOkRaw) : null;
   const ageMin = lastOk ? Math.round((Date.now() - lastOk) / 60000) : null;
   const isStale = ageMin !== null && ageMin > STALE_AFTER_MIN;
+
+  // THE SECOND, DIFFERENT QUESTION. last_data_ok answers "can we reach Zoho at all"; this
+  // answers "is what the board renders current". They come apart in both directions: a sweep
+  // can be reading Zoho happily while never finishing (the chain-death failure), and Zoho can
+  // be unreachable while a recent snapshot still renders correctly. Reporting only the first
+  // is how a two-hour-stale board passed every check.
+  //
+  // A snapshot that has never been built is NOT stale — it is a first deploy, or a shape
+  // change that emptied the key on purpose. Saying "stale" there would page someone about a
+  // rebuild that is working as designed.
+  const builtRaw = hasKv ? await kvGet(ROSTER_BUILT_KEY) : null;
+  const builtMs = builtRaw ? Number(builtRaw) : null;
+  const snapshotAgeMin = builtMs ? Math.round((Date.now() - builtMs) / 60000) : null;
+  const snapshotStale = snapshotAgeMin !== null && snapshotAgeMin > SNAPSHOT_STALE_AFTER_MIN;
 
   // Plain-English verdict so a non-developer can read this page and act.
   let verdict: string;
@@ -68,10 +96,14 @@ export async function GET() {
   else if (dbConfigFault) verdict = `CONFIG ERROR: DATABASE_URL is set but unusable (${dbConfigFault}). Leave edits will be refused and the audit log is falling back to Redis. This is a configuration fault, not a database outage.`;
   else if (dbReachable === false) verdict = 'DEGRADED: the database is unreachable. Leave edits will be refused and the audit log is falling back to Redis.';
   else if (isStale)     verdict = `STALE: the dashboard has not successfully fetched Zoho data for ${ageMin} minutes. It may still be showing old data as if it were live.`;
+  // Named separately from the Zoho-reachability case, because the action is different: this
+  // one means the sweep is not COMPLETING, so the place to look is the warm-index workflow and
+  // the [RosterSweep] chain lines, not the token.
+  else if (snapshotStale) verdict = `STALE BOARD: Zoho is reachable, but the task snapshot is ${snapshotAgeMin} minutes old (limit ${SNAPSHOT_STALE_AFTER_MIN}). Scheduled sweeps are not completing — check the Warm task index workflow.`;
   else if (canSelfHeal) verdict = 'Healthy — a refresh token is set, so every request can mint its own Zoho token.';
   else                  verdict = 'ACTION NEEDED: no Zoho refresh token. The Zoho service token must be re-issued.';
 
-  const ok = ready && canSelfHeal && !isStale && dbReachable !== false;
+  const ok = ready && canSelfHeal && !isStale && !snapshotStale && dbReachable !== false;
 
   return NextResponse.json({
     ok,
@@ -95,6 +127,11 @@ export async function GET() {
       data_age_minutes:     ageMin,
       data_is_stale:        isStale,
       stale_after_minutes:  STALE_AFTER_MIN,
+      // null means no sweep has completed yet (first deploy, or a deliberate shape change),
+      // which is deliberately NOT counted as stale — see the note above.
+      snapshot_age_minutes:        snapshotAgeMin,
+      snapshot_is_stale:           snapshotStale,
+      snapshot_stale_after_minutes: SNAPSHOT_STALE_AFTER_MIN,
     },
   }, {
     // 503 when the dashboard cannot serve Zoho data, so uptime monitors alert on a
