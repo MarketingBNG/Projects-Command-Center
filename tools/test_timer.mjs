@@ -45,7 +45,13 @@ function mockDb({ rows = [], failCreate = null, raceOnCreate = null } = {}) {
         if (row) Object.assign(row, a.data);
         return row;
       },
-      async updateMany(a) { calls.push(['updateMany', a]); return { count: 0 }; },
+    },
+    // Raw SQL replaces updateMany (a transaction on the real adapter). Recorded as
+    // ['executeRaw', sql, values] so the tests still assert the SCOPING, which is the
+    // property that matters: email AND task AND the day's bounds.
+    async $executeRaw(strings, ...values) {
+      calls.push(['executeRaw', strings.join('|'), values]);
+      return 1;
     },
     dayPlan: {
       async findMany(a) { calls.push(['dayPlan.findMany', a]); return []; },
@@ -185,15 +191,16 @@ console.log('\n=== close-out: outcomes ===');
     ],
     planDate: null,
   });
-  const ups = db.calls.filter((c) => c[0] === 'updateMany');
+  const ups = db.calls.filter((c) => c[0] === 'executeRaw');
   ok('only the two valid outcomes are written', ups.length === 2);
-  ok('an unknown outcome is dropped, not stored', !ups.some((c) => c[1].data.outcome === 'procrastinated'));
-  ok('outcome is lower-cased', ups[1][1].data.outcome === 'carry');
-  ok('every write is scoped to my email', ups.every((c) => c[1].where.email === 'me@x.com'));
-  // The id alone must not be authority: without the day bounds, a posted id could
-  // retro-edit a block from any date.
+  ok('an unknown outcome is dropped, not stored', !ups.some((c) => c[2].includes('procrastinated')));
+  ok('outcome is lower-cased', ups[1][2][0] === 'carry');
+  ok('every write is scoped to my email', ups.every((c) => c[2].includes('me@x.com')));
+  // The id alone must not be authority: without the day bounds, a posted id could retro-edit
+  // a block from any date. Asserted on the BOUND VALUES, so the scoping cannot be dropped
+  // from the SQL without this failing.
   ok('and to the day bounds', ups.every((c) =>
-    Number(c[1].where.startMs.gte) === range.startMs && Number(c[1].where.startMs.lt) === range.endMs));
+    c[2].some((v) => Number(v) === range.startMs) && c[2].some((v) => Number(v) === range.endMs)));
   ok('one bad row does not discard the good ones', ups.length === 2);
 }
 {
@@ -247,7 +254,7 @@ console.log('\n=== close-out: tomorrow\'s plan ===');
   const db = mockDb();
   const many = Array.from({ length: 500 }, (_, i) => ({ taskId: `t${i}`, outcome: 'done' }));
   await applyDayClose(db, 'me@x.com', { range: istDayRange('2026-08-26'), outcomes: many, planDate: null });
-  ok('outcomes are capped at 200 rows', db.calls.filter((c) => c[0] === 'updateMany').length === 200);
+  ok('outcomes are capped at 200 rows', db.calls.filter((c) => c[0] === 'executeRaw').length === 200);
 }
 
 console.log('\n=== fmtMinutes ===');

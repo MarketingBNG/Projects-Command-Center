@@ -89,12 +89,14 @@ export async function POST(request: NextRequest) {
     // is not — the delay is part of what the register records.
     const firstGiven = ev!.reasonGivenAt || now;
 
-    await caller.db.integrityEvent.updateMany({
-      // The email is in the WHERE as well as the gate above: the id alone must never be
-      // sufficient authority to write on a performance record.
-      where: { id: eventId, ownerEmail: caller.email },
-      data: { reasonCode: code, reasonText: text || null, reasonGivenAt: firstGiven, reasonBy: caller.email },
-    });
+    // Raw, because updateMany is a transaction on this adapter. The email stays in the WHERE
+    // alongside the id — the gate above already checked ownership, and this is the belt to its
+    // braces: the id alone must never be sufficient authority to write on a performance record.
+    await caller.db.$executeRaw`
+      UPDATE integrity_event
+         SET "reasonCode" = ${code}, "reasonText" = ${text || null},
+             "reasonGivenAt" = ${firstGiven}, "reasonBy" = ${caller.email}
+       WHERE id = ${eventId} AND "ownerEmail" = ${caller.email}`;
 
     // Audited, because a change to someone's own performance record is a mutation and a write
     // here is never silent. A failed audit is REPORTED but does not block the explanation —

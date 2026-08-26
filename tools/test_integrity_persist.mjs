@@ -79,33 +79,22 @@ function mockStore({ failTimerRead = false } = {}) {
         }
         return [...by.values()];
       },
+      // INSERT ... ON CONFLICT DO UPDATE, where the update touches ONLY sweepId. An existing
+      // row keeps every other column — above all the reason its owner wrote on it.
       async upsert({ where, create, update }) {
         if (events.has(where.id)) {
-          // Insert-or-IGNORE semantics: an empty update must not overwrite. A stored reason
-          // lives on this row, so this is the behaviour that protects it.
-          if (Object.keys(update || {}).length) {
-            events.set(where.id, { ...events.get(where.id), ...update });
-          }
+          events.set(where.id, { ...events.get(where.id), ...update });
           return events.get(where.id);
         }
         // The unique openKey is enforced, because it IS the one-open-episode guarantee.
-        if (create.openKey != null) {
-          for (const r of events.values()) {
-            if (r.openKey === create.openKey) {
-              throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
-            }
-          }
+        if (create.openKey != null
+            && [...events.values()].some((r) => r.openKey === create.openKey)) {
+          throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
         }
         events.set(where.id, { ...create });
         return create;
       },
-      async updateMany({ where, data }) {
-        let n = 0;
-        for (const [id, r] of events) {
-          if (matchWhere(r, where)) { events.set(id, { ...r, ...data }); n++; }
-        }
-        return { count: n };
-      },
+
       async deleteMany() { const n = events.size; events.clear(); return { count: n }; },
     },
     timeBlock: {
@@ -121,18 +110,48 @@ function mockStore({ failTimerRead = false } = {}) {
     dayPlan: { async findMany() { return []; }, async upsert() { return {}; } },
     syncLease: {
       async findUnique({ where }) { return leases.get(where.name) || null; },
+      // upsert with a NON-EMPTY update is a single statement on the real adapter, so it is
+      // allowed — unlike the empty-update form, which is not.
       async upsert({ where, create, update }) {
         const cur = leases.get(where.name);
-        leases.set(where.name, cur ? { ...cur, ...update } : create);
+        leases.set(where.name, cur ? { ...cur, ...update } : { ...create });
         return leases.get(where.name);
-      },
-      async updateMany({ where, data }) {
-        const cur = leases.get(where.name);
-        if (cur && (!where.holder || cur.holder === where.holder)) leases.set(where.name, { ...cur, ...data });
-        return { count: 1 };
       },
     },
     standardTime: { async findMany() { return []; } },
+    // The resolve and close writes are raw SQL now, because updateMany is a transaction on the
+    // real adapter. Interpreted rather than stubbed, so the assertions still test real
+    // behaviour: what gets resolved, what gets closed as task_removed, and that openKey is
+    // released to free the slot for a later recurrence.
+    async $executeRaw(strings, ...values) {
+      const sql = strings.join(' ? ');
+      calls.push(['executeRaw', sql, values]);
+      // The lease RELEASE must actually release. Stubbing this as a no-op left the lease held
+      // by the previous sweep, so the next one stood down as 'leased' and every later
+      // assertion in the file failed for a reason that had nothing to do with the code.
+      if (/sync_lease/.test(sql)) {
+        const [when, holder] = values;
+        const cur = leases.get('integrity');
+        if (cur && cur.holder === holder) leases.set('integrity', { ...cur, expiresAt: when });
+        return 1;
+      }
+      const removed = /closureReason/.test(sql);
+      const [when, taskId, oz, et] = values;
+      let n = 0;
+      for (const [id, r] of events) {
+        if (String(r.taskId) !== String(taskId)) continue;
+        if (String(r.ownerZpuid) !== String(oz)) continue;
+        if (r.eventType !== et || r.resolvedAt != null) continue;
+        events.set(id, {
+          ...r,
+          resolvedAt: when,
+          openKey: null,
+          ...(removed ? { closureReason: 'task_removed' } : {}),
+        });
+        n++;
+      }
+      return n;
+    },
   };
 }
 
@@ -405,12 +424,38 @@ console.log('\n=== the lease ===');
   db.syncLease.upsert({
     where: { name: 'integrity' },
     create: { name: 'integrity', holder: 'someone-else', acquiredAt: new Date(), expiresAt: new Date('2099-01-01') },
-    update: {},
+    update: { holder: 'someone-else' },
   });
   const res = await runIntegritySweep(db, [task()], CTX({ sweepId: 'me' }));
   ok('a held, unexpired lease makes another sweep stand down', res.skipped === 'leased');
   ok('and it says who holds it', res.by === 'someone-else');
   ok('no marks were written by the sweep that stood down', db.events.size === 0);
+}
+
+// The regression that took the first live pass down: an upsert Prisma could not compile to
+// one statement became an interactive transaction, and this adapter rejects every one.
+console.log('\n=== no write shape may need a transaction ===');
+{
+  const { readFileSync } = await import('node:fs');
+  // Comments stripped: this file explains the ban at length, and a grep over raw text would
+  // match its own explanation.
+  const code = readFileSync('lib/integrity-sweep.ts', 'utf8').split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  // What is actually allowed on this adapter, verified against the live database:
+  //   create, update (by unique), upsert with a NON-EMPTY update, deleteMany,
+  //   findMany/findFirst/count/groupBy, $executeRaw   -> single statements, fine
+  //   updateMany, createMany, upsert with `update: {}` -> Prisma opens a transaction, refused
+  ok('no updateMany or createMany in the sweep',
+     !/\.(updateMany|createMany)\s*\(/.test(code));
+  ok('no empty-update upsert — that is the form that opens a transaction',
+     !/update:\s*\{\s*\}/.test(code));
+  ok('the event write updates ONLY sweepId on conflict, so a stored reason survives a replay',
+     /update:\s*\{\s*sweepId\s*\}/.test(code));
+  ok('set updates go through raw SQL', /\$executeRaw/.test(code));
+  ok('and they keep their scoping in the WHERE, not just the id',
+     /WHERE "taskId" = \$\{/.test(code) && /"ownerZpuid" = \$\{/.test(code));
+  ok('the lease is only released by the holder that took it',
+     /holder = \$\{sweepId\}/.test(code));
 }
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);

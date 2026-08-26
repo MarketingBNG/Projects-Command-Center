@@ -271,5 +271,48 @@ console.log('\n=== F. Nothing calls $transaction (the HTTP adapter rejects them)
   eq('no source file opens a $transaction', offenders, []);
 }
 
+// -- G. Nor updateMany / createMany -- Prisma compiles both to a transaction -----
+// Same adapter limit, second discovery. The $transaction grep above only catches the call
+// written by hand; Prisma reaches for one BY ITSELF whenever it cannot express an operation
+// as a single statement. Verified against the live database on 26 Aug 2026:
+//
+//   create, update (by unique), upsert (with a NON-EMPTY update), deleteMany,
+//   findMany/findFirst/count/groupBy, $executeRaw   -> fine
+//   updateMany, createMany, upsert with `update: {}` -> "Transactions are not supported"
+//
+// This cost the first live integrity pass, and it had ALREADY cost the leave editor: lib/leave.ts
+// called createMany, so writeLeave failed on its first statement and nothing could be saved.
+// A comment could not stop that. This can.
+//
+// The replacements: a set UPDATE becomes $executeRaw (one statement, scoping unchanged), an
+// insert-or-ignore becomes upsert with a harmless non-empty update, and a bulk insert becomes a
+// create per row.
+console.log('\n=== G. No updateMany / createMany / empty-update upsert ===');
+{
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const bad = [];
+  const walk2 = (dir) => {
+    for (const e of readdirSync(dir)) {
+      if (e === 'node_modules' || e === 'generated' || e === '.next' || e === '.git') continue;
+      const full = join(dir, e);
+      if (statSync(full).isDirectory()) { walk2(full); continue; }
+      if (!/\.(ts|tsx)$/.test(e)) continue;
+      // Comments are stripped first. The whole point of these files is that they EXPLAIN the
+      // ban, so a grep over raw text flags its own reasoning and the check cries wolf.
+      const lines = readFileSync(full, 'utf8').split('\n')
+        .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
+      const src = lines.join('\n');
+      if (/\.(updateMany|createMany)\s*\(/.test(src)) bad.push(`${full} (updateMany/createMany)`);
+      if (/update:\s*\{\s*\}/.test(src)) bad.push(`${full} (upsert with empty update)`);
+    }
+  };
+  for (const d of ['lib', 'app', 'components']) walk2(d);
+  eq('no source file uses a shape that needs a transaction', bad, []);
+}
+{
+  const _unused = 0;
+}
+
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

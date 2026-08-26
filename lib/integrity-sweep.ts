@@ -206,11 +206,23 @@ export async function runIntegritySweep(
       sweepId,
       openKey,
     };
-    // Insert-or-ignore. The id already identifies the occurrence, so a replay is a no-op
-    // rather than a second mark — and `update: {}` is how that is spelled without a
-    // transaction. It must NOT overwrite: a stored reason lives on this row, and a later
-    // sweep re-detecting the same shift would otherwise erase somebody's explanation.
-    writes.push(db.integrityEvent.upsert({ where: { id }, create: row, update: {} }));
+    // INSERT ... ON CONFLICT DO UPDATE, with an update that cannot do harm.
+    //
+    // Three shapes were tried against this adapter before this one. `upsert` with an empty
+    // `update: {}` — the obvious spelling of insert-or-ignore — makes Prisma fall back to an
+    // interactive TRANSACTION, which the Neon HTTP adapter rejects outright; that is what took
+    // the first live pass down. `createMany({ skipDuplicates })` fails the same way. `create`
+    // in a try/catch works, but costs a round trip per mark.
+    //
+    // So the conflict clause updates sweepId and nothing else: a truthful record of which
+    // sweep last saw this mark, and it deliberately leaves every other column — above all
+    // reasonGivenAt, reasonCode and reasonText — exactly as their owner left them. A replayed
+    // sweep must never erase somebody's explanation.
+    writes.push(db.integrityEvent.upsert({
+      where: { id },
+      create: row,
+      update: { sweepId },
+    }));
     eventsN++;
   };
 
@@ -265,11 +277,13 @@ export async function runIntegritySweep(
     // not one that never ended.
     for (const o of (openByTask.get(curr.taskId) || [])) {
       if (isStateEvent(o.et) && !presentStates.has(`${o.oz}|${o.et}`)) {
-        writes.push(db.integrityEvent.updateMany({
-          where: { taskId: curr.taskId, ownerZpuid: o.oz, eventType: o.et, resolvedAt: null },
-          // openKey released with the same statement — it is what reserves the open slot.
-          data: { resolvedAt: now, openKey: null },
-        }));
+        // Raw, because updateMany is a transaction on this adapter (verified) and this is a
+        // set update with no unique key to address. One statement; openKey is released in the
+        // same one, since it is what reserves the open slot.
+        writes.push(db.$executeRaw`
+          UPDATE integrity_event SET "resolvedAt" = ${now}, "openKey" = NULL
+          WHERE "taskId" = ${curr.taskId} AND "ownerZpuid" = ${o.oz}
+            AND "eventType" = ${o.et} AND "resolvedAt" IS NULL`);
       }
     }
 
@@ -321,10 +335,14 @@ export async function runIntegritySweep(
         baselineSource: baseBs,
         shiftCount: newShiftCount,
       };
+      // upsert is safe HERE because the update clause is non-empty, so Prisma compiles it to
+      // a single INSERT ... ON CONFLICT DO UPDATE. (An empty update is what forces a
+      // transaction — see the event write above.)
+      //
+      // firstSeenAt is set on create and NEVER updated: it is the only record of when the task
+      // entered the system, and the baseline honesty label depends on it.
       writes.push(db.taskSnapshot.upsert({
         where: { taskId: curr.taskId },
-        // firstSeenAt is set on create and never updated — it is the only record of when the
-        // task entered the system, and the baseline honesty label depends on it.
         create: { taskId: curr.taskId, ...row },
         update: row,
       }));
@@ -353,10 +371,11 @@ export async function runIntegritySweep(
         if (presentTaskIds.has(tid)) continue;
         for (const o of arr) {
           if (!isStateEvent(o.et)) continue;
-          writes.push(db.integrityEvent.updateMany({
-            where: { taskId: tid, ownerZpuid: o.oz, eventType: o.et, resolvedAt: null },
-            data: { resolvedAt: now, closureReason: 'task_removed', openKey: null },
-          }));
+          writes.push(db.$executeRaw`
+            UPDATE integrity_event
+               SET "resolvedAt" = ${now}, "closureReason" = 'task_removed', "openKey" = NULL
+             WHERE "taskId" = ${tid} AND "ownerZpuid" = ${o.oz}
+               AND "eventType" = ${o.et} AND "resolvedAt" IS NULL`);
         }
       }
     } else {
@@ -364,17 +383,18 @@ export async function runIntegritySweep(
     }
   }
 
-  // Bounded concurrency. Every write is independent and idempotent, so a partial failure
-  // leaves a partly-recorded sweep that the next pass completes — there is nothing to unwind.
+  // Every write is independent and idempotent, so a partial failure leaves a
+  // partly-recorded sweep that the next pass completes — there is nothing to unwind.
   for (let i = 0; i < writes.length; i += 25) {
     await Promise.all(writes.slice(i, i + 25));
   }
 
   // Release the lease, but only if we still hold it.
-  await db.syncLease.updateMany({
-    where: { name: 'integrity', holder: sweepId },
-    data: { expiresAt: now },
-  });
+  // Raw for the same adapter reason, and the holder check has to stay in the WHERE: a sweep
+  // must only release a lease it still holds, or it hands the next one a lease it never took.
+  await db.$executeRaw`
+    UPDATE sync_lease SET "expiresAt" = ${now}
+     WHERE name = 'integrity' AND holder = ${sweepId}`;
 
   return {
     tasks: mappedTasks.length,

@@ -78,9 +78,23 @@ export async function writeLeave(rows: LeaveRow[]): Promise<boolean> {
     try {
       const existing = await db.leaveEntry.findMany({ select: { id: true } });
       if (rows.length) {
-        await db.leaveEntry.createMany({
-          data: rows.map((L) => ({ email: L.email, fromDay: L.from, toDay: L.to, reason: L.reason })),
-        });
+        // ONE create PER ROW, not createMany.
+        //
+        // createMany compiles to an interactive transaction on this adapter, and the adapter
+        // rejects every one — so this whole function was failing on its first statement and
+        // the leave editor could not save anything at all. Verified against the live database
+        // on 26 Aug 2026: `leaveEntry.createMany` -> "Transactions are not supported in HTTP
+        // mode", `leaveEntry.create` -> fine. Exactly the failure lib/prisma.ts warns about,
+        // in the exact function its note names.
+        //
+        // The list is a handful of rows, so a round trip each is cheap. They are awaited in
+        // sequence rather than in parallel because the delete below must not begin until every
+        // insert has landed.
+        for (const L of rows) {
+          await db.leaveEntry.create({
+            data: { email: L.email, fromDay: L.from, toDay: L.to, reason: L.reason },
+          });
+        }
       }
       const staleIds = existing.map((r) => r.id);
       if (staleIds.length) {

@@ -78,8 +78,9 @@ export interface TimerDb {
     findMany(args: unknown): Promise<TimeBlockRow[]>;
     create(args: unknown): Promise<TimeBlockRow>;
     update(args: unknown): Promise<unknown>;
-    updateMany(args: unknown): Promise<unknown>;
   };
+  /** Tagged-template raw. The only way to do a set UPDATE without a transaction here. */
+  $executeRaw(strings: TemplateStringsArray, ...values: unknown[]): Promise<number>;
   dayPlan: {
     findMany(args: unknown): Promise<DayPlanRow[]>;
     upsert(args: unknown): Promise<unknown>;
@@ -239,13 +240,16 @@ export async function applyDayClose(
       const taskId = String(o.taskId || '').slice(0, 40);
       const outcome = String(o.outcome || '').toLowerCase();
       if (!taskId || !OUTCOMES.has(outcome)) continue;
-      ops.push(db.timeBlock.updateMany({
-        where: {
-          email, taskId,
-          startMs: { gte: BigInt(opts.range.startMs), lt: BigInt(opts.range.endMs) },
-        },
-        data: { outcome },
-      }));
+      // Raw, because updateMany compiles to a transaction on this adapter and the adapter
+      // rejects every one (see lib/prisma.ts). This is a set update — all of one person's
+      // blocks on one task, that day — so there is no unique key to address it by.
+      //
+      // The scoping is unchanged and still the point: email AND task AND the day's bounds, so
+      // a client that posts somebody else's task id writes nothing.
+      ops.push(db.$executeRaw`
+        UPDATE time_block SET outcome = ${outcome}
+         WHERE email = ${email} AND "taskId" = ${taskId}
+           AND "startMs" >= ${BigInt(opts.range.startMs)} AND "startMs" < ${BigInt(opts.range.endMs)}`);
     }
   }
 
