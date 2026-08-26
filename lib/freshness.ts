@@ -21,18 +21,53 @@
 // stale data rendering perfectly, so an alarm that no longer matches the cadence is the
 // specific failure this file exists to prevent.
 
-/** The cron cadence in .github/workflows/warm-index.yml. Keep the two in step. */
-export const SWEEP_CADENCE_MS = 30 * 60 * 1000;
+/**
+ * The cron cadence in .github/workflows/warm-index.yml. Keep the two in step.
+ *
+ * This is the DAYTIME cadence (20 min), not the overnight one (60 min), because these
+ * thresholds exist to decide whether to alarm a person looking at the board — and nobody is
+ * looking at 03:00. Using the night figure would push the alarm out past two hours for
+ * everyone, which is the opposite of what the split is for.
+ *
+ * WHY IT IS 20 AND NOT 30. Measured over 20 consecutive runs on 26 Aug 2026, GitHub delivered a
+ * two-per-hour schedule at a MEDIAN gap of 52 minutes and a mean of 48 — an effective 1.26 runs
+ * per hour against a target of 2. Every run landed at an odd minute and never at :00 or :30,
+ * which is queueing delay, and whole slots were being dropped. A scheduled cadence is a
+ * request, not a promise, so the schedule now asks for three an hour during working hours to
+ * receive roughly two.
+ */
+export const SWEEP_CADENCE_MS = 20 * 60 * 1000;
 /** How long a full 158-page sweep takes end to end, measured 24 Aug 2026. */
 export const SWEEP_DURATION_MS = 12 * 60 * 1000;
 
-/** Past this age, a partner opening the board kicks a background refresh (self-healing).
- *  One missed cycle: healthy data never reaches this age, so it cannot fire on health. */
-export const BOARD_REFRESH_TRIGGER_MS = 60 * 60 * 1000;
-/** Pill stays green inside one normal cycle: 30m cadence + ~12m sweep + slack. */
-export const BOARD_FRESH_MS = 75 * 60 * 1000;
-/** Amber→red + banner ONLY once scheduled sweeps are clearly being missed (~3 cycles). */
-export const BOARD_STALE_MS = 135 * 60 * 1000;
+/**
+ * Past this age, a partner opening the board kicks a background refresh (self-healing).
+ *
+ * 40 min, down from 60. This is the lever that actually keeps the board fresh, because it
+ * fires exactly when someone cares — and it costs nothing when nobody is looking, which is
+ * the opposite trade to paying a scheduler to run all night.
+ *
+ * It still cannot fire on healthy data: a healthy daytime cycle tops out at
+ * SWEEP_CADENCE_MS + SWEEP_DURATION_MS = 32 min, so there is an 8-minute margin before this
+ * can trip. tools/test_freshness.mjs asserts that ordering rather than trusting this comment.
+ */
+export const BOARD_REFRESH_TRIGGER_MS = 40 * 60 * 1000;
+/** Pill stays green inside one normal cycle: 20m cadence + ~12m sweep + slack. */
+export const BOARD_FRESH_MS = 50 * 60 * 1000;
+/**
+ * Amber→red + banner ONLY once scheduled sweeps are clearly being missed (~3 cycles).
+ *
+ * Came DOWN from 135 with the cadence, and that is the point of tying these together: a
+ * faster cadence means a missed sweep is detectable sooner, so an alarm left at the old
+ * number would have been three and a half missed cycles instead of two. The test asserts the
+ * ordering against SWEEP_CADENCE_MS rather than against a remembered figure — which is how
+ * the 4.5-hour alarm survived a cadence change once before.
+ *
+ * The overnight cadence is deliberately slower than this threshold implies, so a board first
+ * opened in the morning can legitimately show the banner for the ~14 minutes it takes the
+ * self-heal to finish. That is honest: it WAS stale.
+ */
+export const BOARD_STALE_MS = 120 * 60 * 1000;
 /** While a snapshot has no build time yet, stay calm this long before warning. */
 export const REBUILD_GRACE_MS = 15 * 60 * 1000;
 

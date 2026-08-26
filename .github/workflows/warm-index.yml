@@ -44,7 +44,26 @@ name: Warm task index
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    # THREE AN HOUR WHILE PEOPLE ARE WORKING, ONE OVERNIGHT — and never on the hour.
+    #
+    # `*/30` asked for two an hour and delivered 1.26. Measured over 20 consecutive runs on
+    # 26 Aug 2026: median gap 52 min, mean 48, worst 97. Every single run landed at an odd
+    # minute and not one at :00 or :30, which is queueing delay — GitHub's scheduler is
+    # explicitly best-effort and the top of the hour is its most contended slot. Whole slots
+    # were being dropped, not merely delayed, which is why the board read "updated 1h ago".
+    #
+    # So: ask for more than we need, at minutes nobody else wants, and only when it matters.
+    # 04:00-14:59 UTC is 09:30-20:30 IST, the working day. At the same ~63% delivery rate
+    # that yields close to the two an hour that was always intended.
+    #
+    # THE BUDGET IS THE CONSTRAINT, and it is why this is not simply three an hour all day.
+    # A run bills one minute (it takes ~50s and GitHub rounds up), against 2,000 included
+    # minutes a month on a private repo. 33 daytime + 13 overnight = 46 a day = ~1,380 a
+    # month. Three an hour around the clock would be 2,160 — over the allowance, and the
+    # sweep would go dark for the last week of every month, which is a worse failure than the
+    # staleness it exists to fix.
+    - cron: '13,33,53 4-14 * * *'
+    - cron: '13 0-3,15-23 * * *'
   workflow_dispatch:
     inputs:
       restart:
@@ -119,9 +138,11 @@ jobs:
           # snapshotAgeMin is the age of the last COMPLETED sweep, so it costs no extra
           # runner minutes to check — the trigger call already returns it. Mid-sweep age
           # is normal; age past one board-fresh window means the chain is not landing.
-          # 75 minutes is BOARD_FRESH_MS in lib/freshness.ts, so this goes red as the
-          # pill leaves green rather than after partners see the stale banner at 135.
-          STALE_LIMIT_MIN=75
+          # 50 minutes is BOARD_FRESH_MS in lib/freshness.ts, so this goes red as the pill
+          # leaves green rather than after partners see the stale banner at 120. It moved down
+          # with the cadence — a check pinned to a number the app no longer uses is a check
+          # that agrees with nothing.
+          STALE_LIMIT_MIN=50
 
           age=$(printf '%s' "$first" | jq -r '.snapshotAgeMin // "null"')
           check_age() {
