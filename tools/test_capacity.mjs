@@ -1,6 +1,9 @@
 // Committed-hours strip (v28.0). The important property is that it stays DORMANT:
 // no estimates must mean no rows, never a strip of zeros implying empty days.
-import { parseWorkHM, committedHoursByOwner, capacityRows, fmtHoursShort } from '../lib/capacity.ts';
+import {
+  parseWorkHM, committedHoursByOwner, capacityRows, fmtHoursShort,
+  estHoursForEmail, committedHoursForEmail,
+} from '../lib/capacity.ts';
 
 let pass = 0, fail = 0;
 const ok = (d, c) => { if (c) { pass++; console.log(`  PASS  ${d}`); } else { fail++; console.log(`  FAIL  ${d}`); } };
@@ -56,6 +59,35 @@ ok('whole hours have no decimal', fmtHoursShort(3) === '3h');
 ok('halves show one decimal', fmtHoursShort(3.5) === '3.5h');
 ok('rounds to one decimal', fmtHoursShort(3.44) === '3.4h');
 ok('zero', fmtHoursShort(0) === '0h');
+
+// ── v28.1: My Day (the viewer's own estimate, keyed on email) ────────────────
+console.log('\n=== My Day: personal estimate ===');
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+{
+  const task = T([
+    { zpuid: 'z1', email: 'Purvi@usaindiacfo.com', name: 'Purvi', work: '02:30' },
+    { zpuid: 'z2', email: 'akshay@usaindiacfo.com', name: 'Akshay', work: '01:15' },
+  ]);
+  ok('my own estimate, case-insensitive email', near(estHoursForEmail(task, 'purvi@usaindiacfo.com'), 2.5));
+  ok('a co-owner gets THEIR estimate, not mine', near(estHoursForEmail(task, 'akshay@usaindiacfo.com'), 1.25));
+  ok('non-owner -> 0', estHoursForEmail(task, 'stranger@x.com') === 0);
+  ok('empty email -> 0, never the first owner', estHoursForEmail(task, '') === 0);
+  ok('legacy auto-value (dropped by the sweep) -> 0',
+     estHoursForEmail(T([{ zpuid: 'z1', email: 'a@x.com', name: 'A', work: '' }]), 'a@x.com') === 0);
+}
+{
+  const mine = [
+    T([{ zpuid: 'z1', email: 'me@x.com', name: 'Me', work: '02:00' },
+       { zpuid: 'z2', email: 'other@x.com', name: 'Other', work: '09:00' }], { due: '2026-03-02' }),
+    T([{ zpuid: 'z1', email: 'me@x.com', name: 'Me', work: '01:30' }], { due: '2026-03-02' }),
+    T([{ zpuid: 'z1', email: 'me@x.com', name: 'Me', work: '05:00' }], { due: '2026-03-02', status: 'done' }),
+    T([{ zpuid: 'z1', email: 'me@x.com', name: 'Me', work: '05:00' }], { due: '2026-03-09' }),
+  ];
+  const today = (d) => d === '2026-03-02';
+  ok('sums only my own, not-done, that day (2:00+1:30)', near(committedHoursForEmail(mine, 'me@x.com', today), 3.5));
+  ok("a co-owner's 9h is not charged to me", !near(committedHoursForEmail(mine, 'me@x.com', today), 12.5));
+  ok('no email -> 0 committed, not everyone summed', committedHoursForEmail(mine, '', today) === 0);
+}
 
 console.log(`\n────────────────────────\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

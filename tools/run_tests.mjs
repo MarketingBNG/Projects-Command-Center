@@ -20,6 +20,10 @@ const SUITES = [
   'test_freshness.mjs',
   'test_sort.mjs',
   'test_capacity.mjs',
+  'test_timer.mjs',
+  'test_integrity.mjs',
+  'test_integrity_persist.mjs',
+  'test_scorecard_gate.mjs',
   'test_reschedule.mjs',
   'test_server.mjs',
 ];

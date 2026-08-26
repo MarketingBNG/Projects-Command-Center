@@ -12,7 +12,9 @@ import { signOut } from 'next-auth/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DetailPanel from './DetailPanel';
 import EodBanner from './EodBanner';
+import TimerBanner from './TimerBanner';
 import StaleBanner from './StaleBanner';
+import DemoBanner from './DemoBanner';
 import { IndexBuilding, IndexFailed } from './IndexBuilding';
 import SettingsPanel from './SettingsPanel';
 import Sidebar from './Sidebar';
@@ -38,6 +40,7 @@ import { runSweep, type SweepProgress } from '@/lib/sweep';
 import { BOARD_REFRESH_TRIGGER_MS } from '@/lib/freshness';
 import { toIsoDate, toZohoDate } from '@/lib/zoho-date';
 import type { CurrentUser, ProjectMetaRow, Task } from '@/lib/types';
+import { getMockTasks, sampleDataAllowed } from '@/lib/mock-tasks';
 
 // DEFAULT_POLL_MIN (15) was here. v27.50 replaced the default with a 30s visible-tab
 // poll; an explicit pollMinutes in settings still overrides it, so nothing that was
@@ -67,6 +70,8 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   const inFlight = useRef(false);
   const [building, setBuilding] = useState<SweepProgress | null>(null);
   const [buildError, setBuildError] = useState<string | null>(null);
+  /** True while the board is showing the fixture rather than real work. Drives DemoBanner. */
+  const [sample, setSample] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [taskModal, setTaskModal] = useState(false);
   const [requestModal, setRequestModal] = useState(false);
@@ -109,6 +114,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         snapshotBuilt: Number.isFinite(builtMs as number) ? (builtMs as number) : null,
       });
       writeTaskCache(tasks);
+      setSample(false);   // real work is on screen; the banner must not outlive the fixture
       setSync('ok');
       setSyncText('');   // Topbar derives the text from the snapshot's real age.
       return 'ok';
@@ -139,6 +145,19 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     const first = await loadTasks();
     if (first !== 'missing') return;
 
+    // SAMPLE DATA, in development only. The alternative on a machine with no Zoho token is
+    // "Building task index…" forever, which tells a new joiner nothing about what the app is.
+    // Confined to localhost (see sampleDataAllowed) and always announced by DemoBanner — the
+    // live build's silent fallback is the one thing the handover brief asks us to change.
+    if (sampleDataAllowed(window.location.hostname)) {
+      const mock = getMockTasks();
+      dispatch({ type: 'setTasks', tasks: mock, hasRealData: false, lastSync: Date.now(), snapshotBuilt: Date.now() });
+      setSample(true);
+      setSync('warn');
+      setSyncText('Sample data');
+      return;
+    }
+
     setSync('warn');
     setBuilding({ chunk: 0, found: 0, waiting: false, message: 'Building task index…' });
     const result = await runSweep((p) => {
@@ -155,7 +174,9 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     }
     setBuildError(null);
     await loadTasks();
-  }, [loadTasks]);
+    // dispatch is in here because the sample-data branch above dispatches directly. It comes
+    // from useReducer and is stable, so this adds a dependency without adding a re-render.
+  }, [loadTasks, dispatch]);
 
   // Warm from the local cache first so the board is not blank while the fetch runs.
   useEffect(() => {
@@ -628,11 +649,19 @@ export default function AppShell({ user }: { user: CurrentUser }) {
 
         <EodBanner />
 
+        {/* Fixed to the viewport, so it is deliberately outside #content: a running
+            timer has to stay visible on every tab, and a timer nobody can see is a
+            timer that runs overnight. */}
+        <TimerBanner />
+
         {/* The ID is a hook, not styling: Shortcuts.tsx resolves the '/' shortcut with
             querySelector('#content .bd-search, #content input[type="text"]'). */}
         <div id="content" className="flex-1 overflow-y-auto p-5">
           {/* Above the views, not inside them: a frozen board must announce itself
               wherever you are, not only on the tab that happens to show dates. */}
+          {/* Above the views, like StaleBanner: the correction applies wherever you are. */}
+          <DemoBanner show={sample} />
+
           <StaleBanner
             snapshotBuilt={state.snapshotBuilt}
             unknownSince={unknownSince}

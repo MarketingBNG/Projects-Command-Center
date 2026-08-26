@@ -14,19 +14,42 @@
 // Not ported: the sort bar. This build has no task-sort feature yet, so rows keep the
 // order the index supplies rather than inventing a second sorting model here.
 
+import { useState } from 'react';
 import {
   SectionHeader, StatsRow, StatCard, Empty, StatusChip, DueDate,
   TaskLine, TaskLineLabel, TaskLineMeta,
 } from '@/components/ui/layout';
 import { getOwnTasks } from '@/lib/roles';
+import {
+  committedHoursForEmail, DAILY_CAPACITY_HOURS, estHoursForEmail, fmtHoursShort,
+} from '@/lib/capacity';
+import { useTimer } from '@/components/useTimer';
+import CloseOut from '@/components/modals/CloseOut';
+import Scorecard from '@/components/modals/Scorecard';
 import { activeNowTasks, stalledTasks } from '@/lib/tasks';
 import {
   daysLate, fmtDate, isOverdue, isThisWeek, isToday, isTomorrow, statClass, statLabel,
 } from '@/lib/format';
 import type { CurrentUser, Task } from '@/lib/types';
 
-function MyWorkRow({ t, onOpen }: { t: Task; onOpen: (id: string) => void }) {
+function MyWorkRow({
+  t, email, onOpen,
+}: {
+  t: Task;
+  /** The viewer, so the pill shows THEIR estimate and not the task's total. */
+  email: string;
+  onOpen: (id: string) => void;
+}) {
   const ov = isOverdue(t.dueDate, t.progress);
+  // v28.1: .mw-est — this person's own estimate for the task. Hidden at 0 rather than
+  // shown as "0h", which would read as a task known to take no time instead of one
+  // nobody has estimated.
+  const estH = estHoursForEmail(t, email);
+  const { running, busy, start } = useTimer();
+  // v29: ▶ starts a timer on this task. Hidden on a done task — there is nothing left to
+  // time — and on the one already running, where the banner owns the controls.
+  const isRunning = running?.taskId === t.zohoTaskId;
+  const canTime = String(t.status) !== 'done' && !isRunning;
   const client = t.account || '';
   const service = t.service || '';
   // Client first: on a personal agenda the engagement is what identifies the work.
@@ -41,6 +64,40 @@ function MyWorkRow({ t, onOpen }: { t: Task; onOpen: (id: string) => void }) {
     <TaskLine variant="card" overdue={ov} onClick={() => onOpen(t.zohoTaskId)}>
       <TaskLineLabel primary={primary} secondary={secondary} title={primary} />
       <TaskLineMeta>
+        {canTime && (
+          <button
+            type="button"
+            title="Start a timer on this task"
+            aria-label={`Start a timer on ${primary}`}
+            disabled={busy}
+            // stopPropagation, or starting a timer also opens the detail panel: the row
+            // itself is the click target for opening a task.
+            onClick={(e) => { e.stopPropagation(); void start(t); }}
+            className="shrink-0 rounded-md border-none bg-[var(--green)] px-[9px] py-0.5
+              text-[11px] font-bold leading-[1.4] text-white
+              hover:brightness-110 disabled:opacity-50"
+          >
+            ▶
+          </button>
+        )}
+        {isRunning && (
+          <span
+            className="shrink-0 rounded-full bg-[rgba(239,68,68,.12)] px-1.5 py-px
+              text-[10px] font-bold text-[var(--red)]"
+            title="A timer is running on this task"
+          >
+            ● timing
+          </span>
+        )}
+        {estH > 0 && (
+          <span
+            className="whitespace-nowrap rounded-full bg-[var(--bg4)] px-1.5 py-px
+              text-[10px] font-bold text-[var(--accent)]"
+            title="Your estimate for this task"
+          >
+            {fmtHoursShort(estH)}
+          </span>
+        )}
         {/* The inline font-size/padding overrides are kept: this row runs denser than
             the same chip inside a MemberTaskBox, which is why they existed. */}
         <StatusChip cls={statClass(String(t.status))} className="px-[5px] py-px text-[10px]">
@@ -65,6 +122,12 @@ export default function MyWork({
   onOpen: (id: string) => void;
 }) {
   const own = getOwnTasks(tracked, user);
+  const email = user.email || '';
+  // v28.1: the one number this tab was missing — not how MANY things are due today, but
+  // how LONG they will take. Dormant (renders "—") until real estimates exist.
+  const committedToday = committedHoursForEmail(own, email, isToday);
+  const [closeOut, setCloseOut] = useState(false);
+  const [scorecard, setScorecard] = useState(false);
 
   const seen = new Set<string>();
   const bucket = (label: string, pred: (t: Task) => boolean) => {
@@ -78,7 +141,10 @@ export default function MyWork({
     bucket('☀️ Today', (t) => isToday(t.dueDate)),
     bucket('🌅 Tomorrow', (t) => isTomorrow(t.dueDate)),
     bucket('📅 This week', (t) => isThisWeek(t.dueDate)),
-    bucket('📌 No due date', (t) => !t.dueDate),
+    // v28.1: "No due date" told people the field was empty. This tells them the
+    // consequence — these tasks are invisible on every day view, which is why they sit
+    // untouched for months.
+    bucket("📌 Unscheduled (no date — won't show on day views)", (t) => !t.dueDate),
   ].filter(Boolean) as { label: string; list: Task[] }[];
 
   const rest = own.filter((t) => !seen.has(t.zohoTaskId));
@@ -92,9 +158,30 @@ export default function MyWork({
           every open task assigned to the viewer, while the sidebar badge beside it is
           the narrower "overdue or due today" (see VIEW_COUNT_HINT in lib/tasks.ts).
           Two different numbers under one word was the whole confusion. */}
-      <SectionHeader title="Assigned to me" count={own.length} />
+      {/* v29.1: the close-out lives HERE, next to the person's own list, and not in the
+          topbar — it is a personal end-of-day habit, not a board-wide control, and the
+          topbar is shared with views that show other people's work. */}
+      <SectionHeader title="Assigned to me" count={own.length}>
+        {/* v30: your OWN scorecard, on your own tab. Deliberately not on a board anyone else
+            reads — the whole access rule is that a score belongs to the person and their
+            manager, and the placement should say the same thing as the permission. */}
+        <button type="button" className="btn ml-auto shrink-0" onClick={() => setScorecard(true)}>
+          📊 My scorecard
+        </button>
+        <button type="button" className="btn primary shrink-0" onClick={() => setCloseOut(true)}>
+          🌙 Close out day
+        </button>
+      </SectionHeader>
+
+      <CloseOut show={closeOut} onClose={() => setCloseOut(false)} own={own} email={email} />
+      <Scorecard show={scorecard} onClose={() => setScorecard(false)} email={email} selfEmail={email} />
 
       <StatsRow>
+        <StatCard
+          label="Committed Today"
+          value={committedToday > 0 ? fmtHoursShort(committedToday) : '—'}
+          tone={committedToday > DAILY_CAPACITY_HOURS ? 'c-red' : committedToday > 0 ? 'c-green' : undefined}
+        />
         <StatCard label="My Overdue" value={own.filter((t) => isOverdue(t.dueDate, t.progress)).length} tone="c-red" />
         <StatCard label="Due Today" value={own.filter((t) => isToday(t.dueDate)).length} tone="c-yellow" />
         <StatCard label="Active Now" value={activeNowTasks(own).length} tone="c-green" />
@@ -118,7 +205,9 @@ export default function MyWork({
               {s.list.length}
             </span>
           </div>
-          {s.list.map((t) => <MyWorkRow key={t.zohoTaskId} t={t} onOpen={onOpen} />)}
+          {s.list.map((t) => (
+            <MyWorkRow key={t.zohoTaskId} t={t} email={email} onOpen={onOpen} />
+          ))}
         </div>
       ))}
     </div>

@@ -64,3 +64,36 @@ export function capacityRows(
     .filter((r) => r.hours > 0)
     .sort((a, b) => b.hours - a.hours);
 }
+
+// ── v28.1: the viewer's OWN day (Phase 1 of the write-back app, read-only) ────
+//
+// The strip above answers "how long will each person's day take". These answer the same
+// question for one person — the signed-in one — because My Work is the tab someone plans
+// their own day from, and a firm-wide strip does not belong on a personal agenda.
+//
+// Keyed on EMAIL, not ZPUID, to match getOwnTasks() in lib/roles.ts: ownership on the
+// personal views is decided by the session identity, and keying these two differently is
+// how a row could show an estimate the bucket above it does not count.
+//
+// Same dormancy guarantee as the strip: a legacy auto-value task contributes 0, so the
+// chips simply do not render until real estimates exist.
+
+/** This person's own estimate for one task, in decimal hours. 0 if they do not own it. */
+export function estHoursForEmail(t: Task, email: string): number {
+  const em = String(email || '').toLowerCase();
+  if (!em) return 0;
+  const o = (t.owners || []).find((x) => String(x.email || '').toLowerCase() === em);
+  return o ? parseWorkHM(o.work) : 0;
+}
+
+/** Their committed hours across not-done tasks matching a day (usually today). */
+export function committedHoursForEmail(
+  tasks: Task[],
+  email: string,
+  matchDay: (due: string) => boolean,
+): number {
+  return (tasks || []).reduce(
+    (s, t) => s + (t && t.status !== 'done' && matchDay(t.dueDate) ? estHoursForEmail(t, email) : 0),
+    0,
+  );
+}

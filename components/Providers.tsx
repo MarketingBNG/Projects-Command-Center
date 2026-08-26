@@ -3,6 +3,7 @@
 import { SessionProvider } from 'next-auth/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ToastProvider } from './Toast';
+import { TimerProvider } from './useTimer';
 
 /** Session, toasts and tooltips. Deliberately no theme provider — the app is dark-only
  *  and anything that sets `color-scheme` would repaint controls globals.css styles.
@@ -15,7 +16,13 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <SessionProvider>
       <TooltipProvider delayDuration={300}>
-        <ToastProvider>{children}</ToastProvider>
+        {/* TimerProvider is INSIDE ToastProvider — it reports every start and stop
+            through a toast, and the running block is app-wide state: the banner sits at
+            the root while the ▶ buttons live inside My Work, and both read the same one
+            timer. */}
+        <ToastProvider>
+          <TimerProvider>{children}</TimerProvider>
+        </ToastProvider>
       </TooltipProvider>
     </SessionProvider>
   );

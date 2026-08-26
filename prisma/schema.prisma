@@ -64,3 +64,256 @@ model AuditEvent {
   @@index([ts])
   @@map("audit_event")
 }
+
+/// One block of tracked time. Port of the v29 D1 `time_blocks` table.
+///
+/// Phase 2 of the write-back app: this is the firm's OWN record of time, written here
+/// and NOT pushed to Zoho — that is Phase 3. Every read and write is scoped to the
+/// caller's own email, because time is the one thing on this board that nobody else
+/// should be able to start, stop, or read on your behalf.
+model TimeBlock {
+  id String @id @default(cuid())
+
+  /// The person the time belongs to. Lower-cased on write; every query filters on it.
+  email String
+
+  /// Zoho ids kept as strings — they are 18-digit and would lose precision as numbers.
+  taskId    String? @db.VarChar(40)
+  taskName  String? @db.VarChar(300)
+  projectId String? @db.VarChar(40)
+  account   String? @db.VarChar(200)
+
+  /// Epoch ms. BigInt, not DateTime: the timer arithmetic (and the 12h cap) is done in
+  /// milliseconds on both sides of the wire, and a DateTime round-trip here would put a
+  /// timezone in the middle of a subtraction that has none.
+  startMs BigInt
+  endMs   BigInt?
+
+  /// Whole minutes, written when the block closes. Capped — see MAX_BLOCK_MIN.
+  minutes Int?
+
+  /// done | carry | blocked, set by the day close-out. Null until then.
+  outcome String? @db.VarChar(10)
+
+  source     String  @default("timer") @db.VarChar(16)
+  billStatus String  @default("Billable") @db.VarChar(24)
+  notes      String? @db.VarChar(2000)
+
+  /// Phase 3 fields, unused for now: whether this block reached Zoho, and as which log.
+  synced     Boolean @default(false)
+  zohoLogId  String? @db.VarChar(40)
+
+  createdAt DateTime @default(now())
+
+  /// THE ONE-OPEN-BLOCK GUARANTEE, at the database level.
+  ///
+  /// D1 had `CREATE UNIQUE INDEX ... ON time_blocks (email) WHERE end_ms IS NULL`, and
+  /// Prisma cannot express a partial index. This does the same job with a plain unique
+  /// column: it holds the owner's email while the block is running and is set to NULL
+  /// when it stops. Postgres treats NULLs as distinct in a unique index, so a person can
+  /// have any number of closed blocks and at most one open one.
+  ///
+  /// It has to be enforced here rather than in application code: two taps on Start race,
+  /// both read "nothing running", and both insert. The loser then gets a unique violation
+  /// instead of creating a second timer, and the route hands back the block that won.
+  openFor String? @unique
+
+  @@index([email, startMs])
+  @@map("time_block")
+}
+
+/// Tomorrow's plan: one row per person per day per task. Port of D1 `day_plan`.
+///
+/// Written by the close-out, where someone says how long they expect each of tomorrow's
+/// tasks to take. Separate from the Zoho estimate the capacity strip reads: this is what
+/// the person themself committed to, which is the number worth comparing against.
+model DayPlan {
+  email String
+  /// YYYY-MM-DD, a plain string for the same reason LeaveEntry's days are.
+  day    String @db.VarChar(10)
+  taskId String @db.VarChar(40)
+
+  taskName       String? @db.VarChar(300)
+  /// Their own estimate in minutes, clamped 0..1440 on write.
+  etMinutes      Int     @default(0)
+  overrideReason String  @default("") @db.VarChar(300)
+
+  updatedAt DateTime @updatedAt
+
+  @@id([email, day, taskId])
+  @@map("day_plan")
+}
+
+// ── v30: the integrity store ──────────────────────────────────────────────────
+//
+// Ported from the D1 tables in ensureIntegritySchema (public/_worker.js:1019). Three
+// differences are forced by this stack, and each is called out where it matters:
+//   * partial unique indexes do not exist in Prisma, so the "one open episode" rule uses
+//     a nullable unique key column (openKey) — the same technique as TimeBlock.openFor;
+//   * there are no transactions here (the Neon HTTP adapter rejects them), which is why
+//     every write below is idempotent by construction rather than atomic;
+//   * ids are strings, because Zoho's are 18 digits and would lose precision as numbers.
+
+/// The latest snapshot of each task — the "previous" side of the next sweep's diff.
+model TaskSnapshot {
+  /// The Zoho task id. One row per task, overwritten in place.
+  taskId String @id @db.VarChar(40)
+
+  taskName        String  @default("") @db.VarChar(300)
+  projectName     String  @default("") @db.VarChar(300)
+  projectIsActive Boolean @default(true)
+
+  /// JSON arrays. Stored as text because the engine treats them as opaque and only ever
+  /// counts or membership-tests them; a relation would cost a join per task on a 6,800-task
+  /// sweep to answer "how many owners".
+  ownerZpuids String @default("[]")
+  ownerEmails String @default("[]")
+
+  startDate        String? @db.VarChar(40)
+  endDate          String? @db.VarChar(40)
+  statusIsClosed   Boolean @default(false)
+  statusName       String  @default("") @db.VarChar(80)
+  completedOn      String? @db.VarChar(40)
+  createdTime      String? @db.VarChar(40)
+  zohoLastModified String? @db.VarChar(40)
+  loggedTotalHhmm  String  @default("") @db.VarChar(20)
+  completionPct    Int     @default(0)
+  department       String  @default("") @db.VarChar(120)
+
+  /// FROZEN on the first sweep where the task actually HAS a due date, and never moved
+  /// after. On-time is judged against this and not against the current date, which is the
+  /// entire point: a date that gets moved every week would otherwise always be met.
+  baselineEndDate String? @db.VarChar(10)
+  /// 'plan_time' when we watched the task get planned, 'observed_at_golive' when its first
+  /// due date may already have slipped before anyone was looking. Never presented as the
+  /// former when it is the latter.
+  baselineSource String? @db.VarChar(24)
+
+  /// Running count of DISTINCT due-date shifts. Drives the third-shift escalation.
+  shiftCount Int @default(0)
+
+  /// Never updated after insert.
+  firstSeenAt   DateTime @default(now())
+  snapshottedAt DateTime @updatedAt
+
+  @@index([statusIsClosed, completedOn])
+  @@map("task_snapshot")
+}
+
+/// One integrity mark, per (task, owner, occurrence).
+model IntegrityEvent {
+  /// Deterministic, so a replayed sweep collapses onto the same row instead of counting the
+  /// same shift twice. See eventRowId() and the episode ids in lib/integrity-sweep.ts.
+  id String @id @db.VarChar(200)
+
+  taskId     String  @db.VarChar(40)
+  ownerZpuid String  @db.VarChar(40)
+  ownerEmail String  @db.VarChar(200)
+  /// True when the task is co-owned, so a manager can see it was not a solo miss.
+  shared     Boolean @default(false)
+
+  eventType String  @db.VarChar(24)
+  severity  String? @db.VarChar(10)
+  oldValue  String? @db.VarChar(120)
+  newValue  String? @db.VarChar(120)
+  magnitude Int?
+
+  shiftCountForTask Int?
+  /// Pre-go-live undated task: surfaced for cleanup, never scored.
+  backlog           Boolean @default(false)
+
+  /// THE PERSON'S OWN EXPLANATION. This is what turns an 8-point hidden deferral into a
+  /// 1-point honest one, so it is the single most consequential field here.
+  reasonGivenAt DateTime?
+  reasonText    String?   @db.VarChar(500)
+  reasonCode    String?   @db.VarChar(24)
+  reasonBy      String?   @db.VarChar(200)
+
+  /// Why the SYSTEM closed the episode, e.g. 'task_removed'. Deliberately a DIFFERENT column
+  /// from the reason fields: if someone typed "task_removed" as their own explanation, a
+  /// single shared column would miscount their words as a system closure.
+  closureReason String? @db.VarChar(40)
+
+  taskName    String @default("") @db.VarChar(300)
+  projectName String @default("") @db.VarChar(300)
+
+  openedAt   DateTime
+  resolvedAt DateTime?
+
+  sweepId String? @db.VarChar(60)
+
+  /// AT MOST ONE OPEN EPISODE per (task, owner, state-event-type).
+  ///
+  /// D1 expressed this as a partial unique index over rows WHERE resolved_at IS NULL. Prisma
+  /// has no partial indexes, so this column carries "taskId|ownerZpuid|eventType" while the
+  /// episode is open and is set to NULL when it resolves — and Postgres treats NULLs as
+  /// distinct, giving exactly the same guarantee. Without it a task that is silently overdue
+  /// for six weeks accumulates six weeks of duplicate marks and the score becomes noise.
+  ///
+  /// Point events (a shift, a rework) never set this: they are instantaneous, they resolve on
+  /// insert, and their ids are already occurrence-specific.
+  openKey String? @unique @db.VarChar(200)
+
+  @@index([ownerEmail, openedAt])
+  @@index([taskId])
+  @@index([ownerZpuid, resolvedAt])
+  @@map("integrity_event")
+}
+
+/// A versioned Standard Time card: how long a named kind of work is expected to take.
+model StandardTime {
+  id String @id @default(cuid())
+
+  /// Matched case-insensitively as a SUBSTRING of the task name. Longest match wins.
+  matchPattern String @db.VarChar(200)
+  /// null = firm-wide. A department-specific card beats a firm-wide one.
+  department   String? @db.VarChar(120)
+  stMinutes    Int
+
+  /// Required by firm convention: WHY this is the standard. A standard nobody can justify is
+  /// a number people are measured against for no stated reason.
+  basis String @db.VarChar(500)
+
+  effectiveFrom String  @db.VarChar(10)
+  effectiveTo   String? @db.VarChar(10)
+
+  createdBy String   @default("") @db.VarChar(200)
+  createdAt DateTime @default(now())
+
+  @@index([matchPattern])
+  @@map("standard_time")
+}
+
+/// The computed scorecard for one person for one ISO week. A cache, not a source: it can be
+/// deleted and rebuilt from the snapshots and events at any time.
+model ScoreWeekly {
+  ownerZpuid String @db.VarChar(40)
+  isoWeek    String @db.VarChar(10)
+
+  ownerEmail    String @default("") @db.VarChar(200)
+  engineVersion String @default("") @db.VarChar(24)
+  /// The whole Scorecard object, including its honesty metadata. Stored whole so a score can
+  /// always be shown with the basis it was computed on, even after the engine changes.
+  scorecardJson String
+
+  computedAt DateTime @default(now())
+
+  @@id([ownerZpuid, isoWeek])
+  @@map("score_weekly")
+}
+
+/// A single-writer advisory lease, so two concurrent sweeps do not do the same work twice.
+///
+/// ADVISORY, and the distinction is load-bearing. Check-then-set is not atomic here, so two
+/// sweeps CAN both pass it. What actually prevents double-counting is the deterministic
+/// idempotent ids on every event row and last-write-wins on snapshots. Do not remove that
+/// idempotency believing this lease covers it — it only reduces wasted concurrent work.
+model SyncLease {
+  name String @id @db.VarChar(40)
+
+  holder     String   @db.VarChar(80)
+  acquiredAt DateTime
+  expiresAt  DateTime
+
+  @@map("sync_lease")
+}
