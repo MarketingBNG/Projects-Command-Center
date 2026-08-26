@@ -166,7 +166,7 @@ export default function CloseOut({
       <div className="max-h-[60vh] overflow-y-auto">
         <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs font-bold
           uppercase tracking-[0.05em] text-[var(--text3)]">
-          Today · {fmtMinutes(loggedMinutes)} logged ·{' '}
+          Today · <span className="normal-case">{fmtMinutes(loggedMinutes)}</span> logged ·{' '}
           <span className="font-semibold normal-case text-[var(--orange)]">
             {fmtMinutes(unallocated)} unallocated
           </span>
@@ -217,7 +217,7 @@ export default function CloseOut({
               style={{ width: `${Math.min(100, Math.round((planned / capMin) * 100))}%` }}
             />
           </span>
-          <b className={over ? 'text-[var(--red)]' : ''}>{fmtMinutes(planned)}</b>
+          <b className={`normal-case ${over ? 'text-[var(--red)]' : ''}`}>{fmtMinutes(planned)}</b>
           <span className="normal-case">/ {DAILY_CAPACITY_HOURS}h</span>
         </div>
 

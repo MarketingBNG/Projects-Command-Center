@@ -39,6 +39,8 @@ interface Pillars {
 }
 
 interface Meta {
+  /** Why coverage is withheld — nobody tracking yet, or the person cannot log time. */
+  coverage_excluded_reason?: string;
   closed_total?: number;
   standard_times_configured?: number;
   closed_shared?: number;
@@ -75,7 +77,7 @@ function whyNull(key: string, m: Meta): string {
   if (key === 'onTimePct') return m.baseline_missing ? 'The tasks you finished had no due date to judge against.' : 'Nothing finished in this period.';
   if (key === 'firstPassYieldPct') return 'Nothing finished in this period.';
   if (key === 'effectivenessPct') return 'Needs both on-time and rework data.';
-  if (key === 'timesheetCoveragePct') return 'No working days in this period.';
+  if (key === 'timesheetCoveragePct') return m.coverage_excluded_reason || 'No working days in this period.';
   if (key === 'planAdherencePct') return 'You did not commit to any tasks in this period.';
   return 'Not enough data yet.';
 }
@@ -169,7 +171,9 @@ export default function Scorecard({
       if (rs.ok) {
         const j = await rs.json();
         setPillars(j.scorecard || {});
-        setMeta(j.meta || {});
+        // The reason lives on the scorecard, but whyNull() reads meta — fold it in rather
+        // than teaching every card about two objects.
+        setMeta({ ...(j.meta || {}), coverage_excluded_reason: j.scorecard?.coverageExcludedReason });
       } else {
         const j = await rs.json().catch(() => ({}));
         setErr(j?.message || `HTTP ${rs.status}`);
@@ -209,9 +213,10 @@ export default function Scorecard({
   if (meta.penalty_carried_from_earlier) {
     banners.push(`${meta.penalty_carried_from_earlier} of the open flags started before this period. They keep counting until they are resolved — clearing them lifts the score.`);
   }
-  if (pillars.coverageExcludedReason) {
-    banners.push(`Time coverage is not scored here — ${pillars.coverageExcludedReason}.`);
-  }
+  // NOT a banner. The coverage CARD now carries this reason itself (see whyNull), so a banner
+  // repeated it word for word — and two copies of the same sentence reads as two separate
+  // problems. One statement, in the place the reader is already looking.
+
 
   return (
     <Overlay id="sc-modal" show={show} onClose={onClose} width={620} title="📊 Scorecard">

@@ -114,6 +114,29 @@ export async function loadScorecard(
   const scorecard = buildScorecard(input) as ReturnType<typeof buildScorecard>
     & { coverageExcludedReason?: string };
 
+  // COVERAGE IS NULL UNTIL ANYONE IS TRACKING AT ALL.
+  //
+  // The engine computes coverage whenever capacity > 0, so with no time blocks it returns a
+  // measured 0% — and on a scorecard where every other pillar honestly reads "—", that 0 was
+  // the only number on the screen. It reads as an accusation, on a week where the timer had
+  // only just shipped and nobody had been asked to use it yet. That is the brief's own rule
+  // ("a number that cannot be worked out shows as —, never as 0") failing in the one place the
+  // engine could not see it, because from inside the arithmetic 0 and 0 are the same.
+  //
+  // The distinction that makes it honest: if the store holds NO blocks for ANYONE in this
+  // window, the feature is not in use and there is nothing to report. If colleagues are
+  // tracking and this person is not, their 0% is a real measurement and stands.
+  if (minutesByTask.size === 0) {
+    const anyoneTracking = await db.timeBlock.findFirst({
+      where: { startMs: { gte: BigInt(startMs), lt: BigInt(endMs) } },
+      select: { id: true },
+    });
+    if (!anyoneTracking) {
+      scorecard.timesheetCoveragePct = null;
+      scorecard.coverageExcludedReason = 'No time has been tracked by anyone yet, so there is nothing to measure against.';
+    }
+  }
+
   // The firm already knows this person cannot log time. Publishing a coverage percentage
   // against a full-capacity denominator would read as "logged nothing" when the truth is "not
   // expected to" — so the pillar is withheld and the reason is given.

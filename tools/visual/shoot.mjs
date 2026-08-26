@@ -389,6 +389,48 @@ async function captureExtras(page, shot, blurAnyInput, hideVolatile) {
     await hideVolatile();
   };
 
+  // ── v29/v30 surfaces. Buttons, not shortcuts, so the keyboard walk cannot reach them ──
+  //
+  // These three were built without ever being looked at, which is the exact failure this
+  // harness exists to prevent. All read-only: the scorecard and the close-out only GET on
+  // open, and Submit/Save is never pressed.
+  //
+  // NOT CAPTURED, deliberately: the running-timer banner. It renders only while a timer is
+  // running, and starting one is a WRITE to the live timesheet — and this account is
+  // canLogTime:false anyway, so it would be refused. It stays unverified, and saying so is
+  // better than a harness that implies it was checked.
+  const openFromMyWork = async (label, name) => {
+    try {
+      await goHome();
+      await page.keyboard.press('1');                    // My Work is the first view
+      await page.waitForTimeout(700);
+      const btn = page.getByRole('button', { name: label }).first();
+      if (!(await btn.count())) { console.log(`  (no "${label}" button — ${name} skipped)`); return; }
+      await btn.click();
+      // 3.5s, not 1.4s: /api/scorecard measured 2,985ms on a cold client (it runs several
+      // queries and resolves standard times), and a short wait captured the Loading...
+      // state and reported it as the finished screen.
+      await page.waitForTimeout(3500);
+      await blurAnyInput(page);
+      await hideVolatile();
+      await shot(name);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+    } catch (e) { console.log(`  (${name} skipped: ${e.message.split('\n')[0]})`); }
+  };
+  await openFromMyWork(/my scorecard/i, 'modal-scorecard');
+  await openFromMyWork(/close out day/i, 'modal-closeout');
+
+  // My Work itself, which now carries the estimate pill, the Committed Today card and both
+  // new buttons. The view walk already shoots it, but at whatever scroll position it opens
+  // at — this one is explicitly the top of the page where those three things live.
+  try {
+    await goHome();
+    await page.keyboard.press('1');
+    await page.waitForTimeout(800);
+    await shot('view-mywork-top');
+  } catch (e) { console.log(`  (view-mywork-top skipped: ${e.message.split('\n')[0]})`); }
+
   // Detail flyout: open the first task row on All Tasks. Clicking a row only reads.
   try {
     await goHome();
