@@ -18,6 +18,7 @@ import { ROSTER_TASKS_KEY } from '@/lib/cache';
 import { isFullAccess } from '@/lib/roles';
 import { toIstDate } from '@/lib/integrity';
 import { runIntegritySweep } from '@/lib/integrity-sweep';
+import { isKeyedCaller } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -25,13 +26,9 @@ export const maxDuration = 60;
 const json = (body: unknown, status = 200) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
-/** The shared key the scheduled job would use, if one is ever scheduled. */
-function isKeyedCaller(request: NextRequest): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim();
-  if (!secret) return false;
-  const header = request.headers.get('authorization') || '';
-  return header === `Bearer ${secret}` || request.headers.get('x-cron-key') === secret;
-}
+// The shared key the scheduled job uses. The local copy of this predicate is gone —
+// see isKeyedCaller in lib/http.ts, which is now the single definition for all three
+// endpoints that accept it.
 
 export async function GET(request: NextRequest) {
   const db = prisma();

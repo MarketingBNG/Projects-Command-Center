@@ -31,19 +31,27 @@ const json = (body: unknown, status: number) =>
 export async function integrityCaller(): Promise<
   { caller: IntegrityCaller; error: null } | { caller: null; error: NextResponse }
 > {
+  // THE SESSION IS CHECKED FIRST, and the order is deliberate. This used to probe the
+  // database and answer 503 NO_DB before looking at the caller, so an ANONYMOUS request
+  // could tell a configured deployment (401) from an unconfigured one (503) — a small
+  // infrastructure-state leak, but the same kind /api/health was just tightened to stop
+  // publishing, and there is no reason for the two to disagree.
+  //
+  // It also means a signed-out user gets "sign in again" rather than a message about a
+  // store they have no business hearing about.
+  const session = await getSession();
+  const who = session?.user;
+  const email = String(who?.email || '').toLowerCase();
+  if (!who || !email) {
+    return { caller: null, error: json({ error: 'SESSION_EXPIRED', message: 'Sign in again.' }, 401) };
+  }
+
   const db = prisma();
   if (!db) {
     return {
       caller: null,
       error: json({ error: 'NO_DB', message: 'The integrity store is not connected yet — see /api/health.' }, 503),
     };
-  }
-
-  const session = await getSession();
-  const who = session?.user;
-  const email = String(who?.email || '').toLowerCase();
-  if (!who || !email) {
-    return { caller: null, error: json({ error: 'SESSION_EXPIRED', message: 'Sign in again.' }, 401) };
   }
 
   const isSenior = isFullAccess(who.role);

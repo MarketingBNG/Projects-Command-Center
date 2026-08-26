@@ -55,13 +55,19 @@ export default function CommandPalette({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'k' || !(e.metaKey || e.ctrlKey)) return;
       e.preventDefault();
-      setOpen((v) => !v);
+      setOpen((v) => !v);   // `showing` below is what gates it on `disabled`
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  // DERIVED, not synced. This was `useEffect(() => { if (disabled) setOpen(false) })`,
+  // which stores in state something already knowable from a prop — and React's
+  // set-state-in-effect rule is right that it costs an extra render pass to reach a
+  // conclusion the render could have drawn itself. The dialog is shut whenever a modal is
+  // already open, whatever `open` happens to hold; `open` keeps meaning only "the user
+  // asked for the palette".
+  const showing = open && !disabled;
 
   const tabs = useMemo(() => getTabsForRole(user.role, user.name), [user.role, user.name]);
 
@@ -94,7 +100,7 @@ export default function CommandPalette({
 
   return (
     <CommandDialog
-      open={open}
+      open={showing}
       onOpenChange={(v) => { setOpen(v); if (!v) setQ(''); }}
       title="Command palette"
       description="Jump to a view, or search every task you can see"

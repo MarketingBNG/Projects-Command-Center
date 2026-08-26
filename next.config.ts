@@ -25,6 +25,12 @@ const CSP = [
 ].join('; ');
 
 const nextConfig: NextConfig = {
+  // Next 16 writes AGENTS.md and CLAUDE.md into the repo root on every dev start, as
+  // untracked files describing the framework's own conventions. This repo documents itself
+  // in docs/ and its comments, and a tool-generated file appearing in `git status` after
+  // every `npm run dev` is noise that someone eventually commits by accident. Off.
+  agentRules: false,
+
   async headers() {
     return [
       {

@@ -67,11 +67,19 @@ export default function CloseOut({
   // Reload every time it opens. A close-out looked at yesterday's numbers is worse than
   // no close-out, and the dialog is unmounted while closed so there is nothing stale to
   // keep — but the timer may well have run since it was last opened.
+  // The two flags are set during render on the open transition; only the fetch stays in
+  // the effect. Setting them in the effect body meant one render of the reopened dialog
+  // showed the PREVIOUS close-out's numbers with no loading state, which on a screen that
+  // asks "did you do this today" is a genuinely misleading frame.
+  const [wasShown, setWasShown] = useState(show);
+  if (show !== wasShown) {
+    setWasShown(show);
+    if (show) { setLoading(true); setLoadError(null); }
+  }
+
   useEffect(() => {
     if (!show) return;
     let alive = true;
-    setLoading(true);
-    setLoadError(null);
     (async () => {
       try {
         const r = await fetch(`/api/day?date=${today}`, { cache: 'no-store' });
@@ -117,14 +125,20 @@ export default function CloseOut({
 
   // Tomorrow's inputs start at whatever estimate Zoho already holds for this person, so
   // the common case is confirming a number rather than typing one.
-  useEffect(() => {
-    if (!show) return;
+  // The plan seed is DERIVED — one estimate per tomorrow-task, from the roster's standard
+  // times — so it is computed during render rather than written into state by an effect.
+  // `planSeedKey` makes it re-seed exactly when the dialog opens or the task set changes,
+  // which is what the effect's dependency array was expressing.
+  const planSeedKey = `${show}:${email}:${tomorrowTasks.map((t) => t.zohoTaskId).join(',')}`;
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+  if (show && planSeedKey !== seededFor) {
+    setSeededFor(planSeedKey);
     const seed: Record<string, number> = {};
     for (const t of tomorrowTasks) {
       seed[t.zohoTaskId] = Math.round(estHoursForEmail(t, email) * 60);
     }
     setPlan(seed);
-  }, [show, tomorrowTasks, email]);
+  }
 
   const capMin = DAILY_CAPACITY_HOURS * 60;
   const planned = Object.values(plan).reduce((s, m) => s + (m || 0), 0);

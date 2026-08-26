@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { integrityCaller } from '@/lib/integrity-caller';
 import { canExplainEvent, REASON_CODES } from '@/lib/integrity';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
+import { rateLimit } from '@/lib/ratelimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +53,10 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { caller, error } = await integrityCaller();
   if (error) return error;
+
+  // A Postgres write plus an audit append per call, on someone's performance record.
+  const limited = await rateLimit('integrityReason', caller.email);
+  if (limited) return limited;
 
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return bad('Body must be JSON.'); }

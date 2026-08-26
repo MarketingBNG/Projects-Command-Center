@@ -12,11 +12,18 @@
 // on a codebase whose formatting is already consistent and whose comments are load
 // bearing. Nothing here reformats anything.
 
-import { dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { FlatCompat } from '@eslint/eslintrc';
-
-const compat = new FlatCompat({ baseDirectory: dirname(fileURLToPath(import.meta.url)) });
+// FlatCompat IS GONE, and this is what the Next 16 upgrade cost here.
+//
+// eslint-config-next used to ship eslintrc-style objects, so they had to be adapted with
+// FlatCompat. From v16 both entry points export real flat-config ARRAYS, and running them
+// back through the compat layer throws before a single file is linted:
+//   TypeError: Converting circular structure to JSON
+//     at ConfigValidator.formatErrors (@eslint/eslintrc/lib/shared/config-validator.js)
+// The compat layer validates them as legacy config, hits a plugin object that references
+// itself, and dies in the error formatter — so the message names JSON rather than the real
+// cause, which is the wrong shape handed to the wrong adapter. They are spread in directly.
+import nextCoreWebVitals from 'eslint-config-next/core-web-vitals';
+import nextTypescript from 'eslint-config-next/typescript';
 
 const config = [
   {
@@ -25,7 +32,8 @@ const config = [
     ignores: ['lib/generated/**', '.next/**', 'node_modules/**', 'next-env.d.ts'],
   },
 
-  ...compat.extends('next/core-web-vitals', 'next/typescript'),
+  ...nextCoreWebVitals,
+  ...nextTypescript,
 
   {
     rules: {

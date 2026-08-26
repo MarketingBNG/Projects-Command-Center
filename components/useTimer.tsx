@@ -55,14 +55,33 @@ export function fmtElapsed(ms: number): string {
 export function TimerProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const [running, setRunning] = useState<RunningBlock | null>(null);
-  const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
   /** server now − local now. Added to every elapsed calculation. */
   const skew = useRef(0);
+  // ELAPSED IS STATE, WRITTEN BY THE TICKER — it used to be derived in a useMemo as
+  // `Date.now() + skew.current - running.startMs`, with `tick` in the dependency list
+  // "purely to recompute this every second" and an eslint-disable to allow it. That render
+  // broke two rules at once and both flags were fair: it read a clock during render
+  // (react-hooks/purity) and it read a ref during render (react-hooks/refs), which is
+  // exactly the pattern that makes a render non-idempotent.
+  //
+  // Both reads are legitimate inside the interval callback below, so the value is computed
+  // there and stored. The seed comes from adopt(), which already knows the server's clock —
+  // so a page reload over a running timer shows the true elapsed time on the FIRST frame
+  // rather than 0:00 for a second, which the old code got right and this must not lose.
+  const [elapsedRaw, setElapsedRaw] = useState(0);
 
   const adopt = useCallback((block: RunningBlock | null, serverNow?: number) => {
     if (typeof serverNow === 'number') skew.current = serverNow - Date.now();
-    setRunning(block && block.startMs ? block : null);
+    const live = block && block.startMs ? block : null;
+    setRunning(live);
+    // Seeded from the SERVER's clock when it gave us one, so the first painted frame is
+    // already correct. Falls back to the local clock plus the skew we last measured.
+    if (live) {
+      setElapsedRaw(typeof serverNow === 'number'
+        ? serverNow - live.startMs
+        : Date.now() + skew.current - live.startMs);
+    }
   }, []);
 
   // Ask the server what is running, once, on mount. A failure is silent: not knowing
@@ -81,10 +100,13 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     return () => { alive = false; };
   }, [adopt]);
 
-  // Only ticks while something runs.
+  // Only ticks while something runs — a timer that ticks against nothing is a wakeup a
+  // second for no reason. setState inside an interval callback is not a synchronous
+  // setState in the effect body, which is the distinction the rule draws.
   useEffect(() => {
     if (!running) return;
-    const h = setInterval(() => setTick((n) => n + 1), 1000);
+    const h = setInterval(
+      () => setElapsedRaw(Date.now() + skew.current - running.startMs), 1000);
     return () => clearInterval(h);
   }, [running]);
 
@@ -139,12 +161,9 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [busy, post, adopt, toast]);
 
-  // `tick` is in the dependency list purely to recompute this every second.
-  const elapsedMs = useMemo(
-    () => (running ? Date.now() + skew.current - running.startMs : 0),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [running, tick],
-  );
+  // Derived, so a stopped timer reads 0 without anything having to write it: `running`
+  // going null is already the fact, and storing a second copy of it is how the two drift.
+  const elapsedMs = running ? elapsedRaw : 0;
 
   const value = useMemo<TimerApi>(
     () => ({ running, elapsedMs, busy, start, stop }),

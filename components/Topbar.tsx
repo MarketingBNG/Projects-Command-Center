@@ -78,7 +78,14 @@ export default function Topbar({
       </div>
 
       {full && alertCount > 0 && (
-        <div
+        // A BUTTON, not a div. This was `<div onClick>` with no role, no tabIndex and no
+        // key handler — the only route to the Partner Alerts view from the topbar, styled
+        // to look interactive, and unreachable by keyboard or screen reader. The element
+        // change is invisible: the classes below are the same ones it always carried, plus
+        // a border-none reset so the button element does not acquire a second edge.
+        <button
+          type="button"
+          aria-label={`${alertCount} partner alert${alertCount !== 1 ? 's' : ''} — open the alerts view`}
           onClick={() => dispatch({ type: 'switchTab', tab: 'alerts' })}
           className="flex cursor-pointer items-center gap-1.5 rounded-[20px]
             border border-[rgba(239,68,68,.3)] bg-[rgba(239,68,68,.1)] px-3 py-1
@@ -86,10 +93,13 @@ export default function Topbar({
             hover:bg-[rgba(239,68,68,.2)]"
         >
           🔴 {alertCount} Alert{alertCount !== 1 ? 's' : ''}
-        </div>
+        </button>
       )}
-      {full && <ActionButton onClick={onOpenSettings}>⚙</ActionButton>}
-      <ActionButton className="text-[11px]" title="Show fetch debug info" onClick={onShowDebug}>🐛</ActionButton>
+      {/* aria-label on both: the glyph IS the label on these two, so without it a screen
+          reader announces "gear" and "bug" — or nothing, depending on the emoji's own
+          name — for the settings and debug controls. */}
+      {full && <ActionButton aria-label="Settings" title="Settings" onClick={onOpenSettings}>⚙</ActionButton>}
+      <ActionButton className="text-[11px]" aria-label="Show fetch debug info" title="Show fetch debug info" onClick={onShowDebug}>🐛</ActionButton>
       <ActionButton look="danger" onClick={onSignOut}>Sign Out</ActionButton>
     </div>
   );

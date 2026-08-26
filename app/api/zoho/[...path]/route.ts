@@ -16,6 +16,7 @@ import { canWrite, isFullAccess } from '@/lib/roles';
 import { taskIsInScope } from '@/lib/task-scope';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
 import { cacheKey, isRateLimited, retryAfterSeconds, staleKey, ZOHO_CACHE_TTL, ZOHO_PROJECTS_BASE, ZOHO_STALE_TTL } from '@/lib/cache';
+import { rateLimit } from '@/lib/ratelimit';
 import { kvGet, kvPut } from '@/lib/redis';
 import { getAccessToken, purgeAccessToken, refreshAndPersist } from '@/lib/zoho';
 
@@ -95,6 +96,14 @@ async function proxy(request: NextRequest, ctx: { params: Promise<{ path: string
         message: 'You can only change tasks your own team owns.',
       }, 403);
     }
+  }
+
+  // Rate limit, after the permission checks and before anything is spent. Generous
+  // enough for a sequential bulk reschedule (twenty-plus writes in a burst) — the job is
+  // to stop a loop, not to shape a leader's traffic. See lib/ratelimit.ts.
+  if (method !== 'GET') {
+    const limited = await rateLimit('zohoWrite', session.user.email);
+    if (limited) return limited;
   }
 
   // Buffer the body once: it is needed for the audit peek, the reassign guard, and

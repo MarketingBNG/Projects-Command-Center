@@ -16,6 +16,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { applyTimerAction, findRunning, type TimerDb } from '@/lib/timer';
+import { rateLimit } from '@/lib/ratelimit';
 import { notEligible, timesheetCaller } from '@/lib/timesheet-caller';
 
 export const dynamic = 'force-dynamic';
@@ -51,6 +52,9 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { caller, error } = await timesheetCaller();
   if (error) return error;
+
+  const limited = await rateLimit('timesheet', caller.email);
+  if (limited) return limited;
 
   let body: Record<string, unknown> = {};
   try { body = await request.json(); } catch { /* an empty body is a bad action, below */ }

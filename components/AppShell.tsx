@@ -38,7 +38,7 @@ import { decodeEntities, fmtDate, normStat } from '@/lib/format';
 import { loadSettings, readTaskCache, writeTaskCache } from '@/lib/client-cache';
 import { runSweep, type SweepProgress } from '@/lib/sweep';
 import { BOARD_REFRESH_TRIGGER_MS } from '@/lib/freshness';
-import { toIsoDate, toZohoDate } from '@/lib/zoho-date';
+import { istTodayIso, toIsoDate, toZohoDate } from '@/lib/zoho-date';
 import type { CurrentUser, ProjectMetaRow, Task } from '@/lib/types';
 import { getMockTasks, sampleDataAllowed } from '@/lib/mock-tasks';
 
@@ -66,6 +66,10 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   // A ref, not state: loadTasks reads it inside a callback that must not be re-created
   // every time a pin changes, or the poll interval would be torn down and rebuilt.
   const pendingRef = useRef<PendingMap>({});
+  // The last snapshot validator we hold, for the conditional poll in loadTasks. A ref
+  // for the same reason pendingRef is: loadTasks must not be re-created when it changes,
+  // or the poll interval would be torn down and rebuilt on every fetch.
+  const etagRef = useRef<string | null>(null);
   const [projectMeta, setProjectMeta] = useState<Record<string, ProjectMetaRow>>({});
   const inFlight = useRef(false);
   const [building, setBuilding] = useState<SweepProgress | null>(null);
@@ -83,18 +87,60 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   // Set when a leader clicks "Create task" on a member's request: seeds the Add-Task
   // form, and marks that request resolved once the task is actually created.
   const [fromRequest, setFromRequest] = useState<TaskRequestRow | null>(null);
+  /** What the Add-Task form opens with. Stamped HERE, in the click handler, rather than
+   *  inside the modal: the default due date needs today's IST date, and reading a clock
+   *  during a component's render is an impure render (react-hooks/purity). An event
+   *  handler is the right place for it, and it also means the modal's seed is a pure
+   *  function of its props. */
+  const [taskPrefill, setTaskPrefill] = useState<{ name?: string; due?: string } | null>(null);
+
+  /** The one way the Add-Task dialog opens, so the prefill can never be forgotten. */
+  const openTaskModal = useCallback((rq: TaskRequestRow | null) => {
+    setFromRequest(rq);
+    setTaskPrefill({ name: rq?.name || '', due: rq?.due || istTodayIso() });
+    setTaskModal(true);
+  }, []);
   const [leaveModal, setLeaveModal] = useState(false);
 
   // Reads the index. Returns 'missing' when no sweep has ever completed, which is a
   // distinct state from "the team has no tasks" and must never render as an empty list.
-  const loadTasks = useCallback(async (): Promise<'ok' | 'missing' | 'error'> => {
+  const loadTasks = useCallback(async (): Promise<'ok' | 'missing' | 'error' | 'unchanged'> => {
     try {
-      const r = await fetch('/api/roster-tasks?open=1', { cache: 'no-store' });
+      // CONDITIONAL, and the ETag is tracked HERE rather than left to the browser.
+      // `cache: 'no-store'` is deliberate — the board must never be served from the HTTP
+      // cache without asking the server — but it also stops the browser managing the
+      // validator for us, so it would never send If-None-Match on its own. Holding the
+      // tag in a ref keeps both properties: every poll reaches the server, and an
+      // unchanged snapshot costs a 304 with no body instead of 1.36 MB.
+      //
+      // NOT SENT WHILE A PIN IS OUTSTANDING. applyPending both re-applies local edits
+      // and EXPIRES them after PEND_RECONCILE_MAX_MS, and it only runs on the 200 path.
+      // A 304 would therefore hold a pin past its expiry — harmless in practice, since
+      // an unchanged snapshot is exactly the case the pin exists to paper over, but it
+      // is a behaviour difference and not one worth introducing silently. Pins last
+      // seconds to minutes and only exist just after a reschedule, so full fetches
+      // resume for that window and the saving is unaffected in the steady state.
+      const hasPins = Object.keys(pendingRef.current).length > 0;
+      const r = await fetch('/api/roster-tasks?open=1', {
+        cache: 'no-store',
+        headers: (etagRef.current && !hasPins) ? { 'If-None-Match': etagRef.current } : undefined,
+      });
       if (r.status === 503) return 'missing';
+      // NOTHING CHANGED. The whole point: no body to parse, and no dispatch, so the
+      // ~2,274-row tree is not reconciled twice a minute for no reason. The freshness
+      // pill still updates, because it derives from snapshotBuilt which is already in
+      // state and re-read against the wall clock by Topbar's own ticker.
+      if (r.status === 304) {
+        setSample(false);
+        setSync('ok');
+        setSyncText('');
+        return 'unchanged';
+      }
       if (!r.ok) {
         setSync('fail'); setSyncText(`Sync failed — HTTP ${r.status}`);
         return 'error';
       }
+      etagRef.current = r.headers.get('ETag');
       const d = await r.json();
       const raw: Task[] = (d.tasks || []).map(fromSwept);
       // Re-apply any due date written from here that the snapshot has not caught up to.
@@ -109,9 +155,15 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       // contradicting the banner underneath it. The only honest number is when the SWEEP
       // built the snapshot, so that is what is stored and what both now render from.
       const builtMs = d.built ? Date.parse(d.built) : null;
+      const built = Number.isFinite(builtMs as number) ? (builtMs as number) : null;
+      // The rebuild-grace latch, set where the fact arrives. A snapshot with no build time
+      // is almost always a sweep in flight, so freshnessDisplay keeps the banner calm for
+      // REBUILD_GRACE_MS from the FIRST such response — hence `?? Date.now()` rather than a
+      // fresh stamp each poll, which would hold it calm forever.
+      setUnknownSince((prev) => (built ? null : prev ?? Date.now()));
       dispatch({
         type: 'setTasks', tasks, hasRealData: true, lastSync: Date.now(),
-        snapshotBuilt: Number.isFinite(builtMs as number) ? (builtMs as number) : null,
+        snapshotBuilt: built,
       });
       writeTaskCache(tasks);
       setSample(false);   // real work is on screen; the banner must not outlive the fixture
@@ -142,6 +194,21 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   }, [loadTasks]);
 
   const runFetch = useCallback(async () => {
+    // WARM FROM THE LOCAL CACHE FIRST, so the board is not blank while the fetch runs.
+    // This used to be its own mount effect, which set state synchronously inside an
+    // effect body — the thing React's set-state-in-effect rule objects to, and it did
+    // cost a wasted render pass before the real load even started. Here it is a plain
+    // statement at the head of an async function: it still runs before the first fetch
+    // resolves, so the board warms just as fast, and there is no second render to reach
+    // a conclusion this one already had.
+    if (!state.hasRealData) {
+      const cached = readTaskCache();
+      if (cached?.length) {
+        dispatch({ type: 'setTasks', tasks: cached, hasRealData: false, lastSync: null });
+        setSyncText('Showing cached data…');
+      }
+    }
+
     const first = await loadTasks();
     if (first !== 'missing') return;
 
@@ -176,16 +243,9 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     await loadTasks();
     // dispatch is in here because the sample-data branch above dispatches directly. It comes
     // from useReducer and is stable, so this adds a dependency without adding a re-render.
-  }, [loadTasks, dispatch]);
-
-  // Warm from the local cache first so the board is not blank while the fetch runs.
-  useEffect(() => {
-    const cached = readTaskCache();
-    if (cached?.length) {
-      dispatch({ type: 'setTasks', tasks: cached, hasRealData: false, lastSync: null });
-      setSyncText('Showing cached data…');
-    }
-  }, [dispatch]);
+    // hasRealData only gates the cache warm-up, which is a first-load concern; it flips
+    // false -> true once and never back, so it does not churn this callback.
+  }, [loadTasks, dispatch, state.hasRealData]);
 
   // The auto-poll. v27.50 made this near-real-time: every 30s while the tab is VISIBLE,
   // paused when hidden, and an immediate refresh the moment you switch back. The read is
@@ -255,15 +315,24 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     } catch { /* the badge simply stays as it was */ }
   }, [user.role]);
 
-  useEffect(() => { loadRequestCount(); }, [loadRequestCount]);
-
-  // Rebuild-grace timer for the freshness UI: when a snapshot arrives with no build
-  // time that is almost always a sweep in flight, so the banner stays calm for a while
-  // before escalating. See lib/freshness.ts.
+  // An async IIFE with a cancel flag, not a bare `loadRequestCount()`. Two reasons: the
+  // rule cannot see that the setState inside happens after an await, and — the real bug —
+  // there was no cleanup, so a badge update could land on an unmounted tree if the user
+  // signed out mid-flight. Same shape as the priority-order pull below.
   useEffect(() => {
-    if (state.snapshotBuilt) setUnknownSince(null);
-    else setUnknownSince((prev) => prev ?? Date.now());
-  }, [state.snapshotBuilt]);
+    let alive = true;
+    (async () => { if (alive) await loadRequestCount(); })();
+    return () => { alive = false; };
+  }, [loadRequestCount]);
+
+  // The rebuild-grace latch USED to live here, as
+  //   useEffect(() => { state.snapshotBuilt ? setUnknownSince(null)
+  //                                         : setUnknownSince(p => p ?? Date.now()) },
+  //             [state.snapshotBuilt]);
+  // It is now set inside loadTasks, at the moment the snapshot's build time is actually
+  // read. That removes a synchronous setState from an effect body, and it is the more
+  // honest place for it: "when did we first see a snapshot with no build time" is a fact
+  // about an arriving response, not something to re-derive by watching state change.
 
   // Self-healing refresh (BOARD_REFRESH_TRIGGER_MS). The stale banner has always told
   // people "it refreshes when a partner opens the board", and until now nothing made
@@ -621,7 +690,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         alertCount={alertCount}
         canCreate={canWrite(user.role)}
         requestCount={requestCount}
-        onAddTask={() => { setFromRequest(null); setTaskModal(true); }}
+        onAddTask={() => openTaskModal(null)}
         onRequestTask={() => setRequestModal(true)}
         onOpenRequests={() => setRequestsModal(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -716,9 +785,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                   tracked={tracked}
                   onOpen={(id) => dispatch({ type: 'selectTask', id })}
                   onManageLeave={() => setLeaveModal(true)}
-                  onQuickAdd={canWrite(user.role)
-                    ? () => { setFromRequest(null); setTaskModal(true); }
-                    : undefined}
+                  onQuickAdd={canWrite(user.role) ? () => openTaskModal(null) : undefined}
                   onReschedule={isFullAccess(user.role)
                     ? (task, iso) => setReschedule({ task, iso })
                     : undefined}
@@ -753,7 +820,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       <TaskModal
         show={taskModal}
         projects={projectMeta}
-        prefill={fromRequest ? { name: fromRequest.name, due: fromRequest.due } : null}
+        prefill={taskPrefill}
         onClose={() => { setTaskModal(false); setFromRequest(null); }}
         onSubmit={createTask}
       />
@@ -765,7 +832,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         // last, and Escape would close the palette while leaving the form behind it open.
         disabled={taskModal || requestModal || requestsModal || leaveModal || settingsOpen}
         onOpenTask={(id) => dispatch({ type: 'selectTask', id })}
-        onNewTask={() => (canWrite(user.role) ? (setFromRequest(null), setTaskModal(true)) : setRequestModal(true))}
+        onNewTask={() => (canWrite(user.role) ? openTaskModal(null) : setRequestModal(true))}
         onOpenRequests={() => setRequestsModal(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onRefresh={() => fetchAndRender()}
@@ -773,7 +840,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       <Shortcuts
         user={user}
         anyOverlayOpen={taskModal || requestModal || requestsModal || leaveModal || settingsOpen || !!selected}
-        onNewTask={() => (canWrite(user.role) ? (setFromRequest(null), setTaskModal(true)) : setRequestModal(true))}
+        onNewTask={() => (canWrite(user.role) ? openTaskModal(null) : setRequestModal(true))}
         onRefresh={() => fetchAndRender()}
         onCloseAll={() => {
           setTaskModal(false); setRequestModal(false); setRequestsModal(false);
@@ -782,6 +849,10 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         }}
       />
       <RescheduleModal
+        // Keyed so a new drag REMOUNTS it and its date field starts from the new target.
+        // Without this the modal would need an effect to copy targetIso into state, and
+        // would show the previous date for one render. See the note in Reschedule.tsx.
+        key={`${reschedule?.task.zohoTaskId ?? 'none'}:${reschedule?.iso ?? ''}`}
         task={reschedule?.task || null}
         targetIso={reschedule?.iso || ''}
         onClose={() => setReschedule(null)}
@@ -791,7 +862,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
       <RequestsModal
         show={requestsModal}
         onClose={() => setRequestsModal(false)}
-        onCreate={(rq) => { setFromRequest(rq); setRequestsModal(false); setTaskModal(true); }}
+        onCreate={(rq) => { setRequestsModal(false); openTaskModal(rq); }}
         onChanged={loadRequestCount}
       />
       <LeaveModal show={leaveModal} onClose={() => setLeaveModal(false)} />

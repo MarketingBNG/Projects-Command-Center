@@ -8,7 +8,7 @@
 // "This Week" in particular is a range, so the column can only propose a day and the
 // person has to agree to the actual one.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Overlay from './Overlay';
 import { TextField } from '@/components/ui/field';
 import { ActionButton, ModalActions } from '@/components/ui/action';
@@ -23,8 +23,14 @@ export default function RescheduleModal({
   onClose: () => void;
   onConfirm: (task: Task, iso: string) => void;
 }) {
+  // RESET BY KEY, NOT BY EFFECT. This was `useEffect(() => setIso(targetIso), [targetIso,
+  // task])` — the textbook "copy a prop into state" that React's set-state-in-effect rule
+  // exists to catch: the first render after a drag showed the PREVIOUS target date, and the
+  // effect corrected it a render later. On a control whose whole job is confirming a client
+  // commitment date, showing the wrong date for a frame is the one thing it must not do.
+  // AppShell keys this component on the task and the target, so a new drag mounts a fresh
+  // one and useState simply starts from the right value.
   const [iso, setIso] = useState(targetIso);
-  useEffect(() => { setIso(targetIso); }, [targetIso, task]);
 
   const show = !!task;
   return (

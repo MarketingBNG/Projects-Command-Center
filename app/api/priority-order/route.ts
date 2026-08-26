@@ -17,7 +17,8 @@ import { ROSTER_TASKS_KEY } from '@/lib/cache';
 import { getSession } from '@/lib/auth';
 import { allowedOwnerEmails, canWrite, isManager } from '@/lib/roles';
 import { taskOwnerEmails } from '@/lib/task-scope';
-import { kvGet, kvPut } from '@/lib/redis';
+import { rateLimit } from '@/lib/ratelimit';
+import { kvGet, kvPut, withKvLock } from '@/lib/redis';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +53,9 @@ export async function POST(request: NextRequest) {
   if (!canWrite(user.role)) {
     return json({ ok: false, error: 'FORBIDDEN', message: 'You cannot set the shared priority order.' }, 403);
   }
+
+  const limited = await rateLimit('priorityOrder', user.email);
+  if (limited) return limited;
 
   let body: { set?: Record<string, unknown> } = {};
   try { body = await request.json(); } catch { /* handled by the !set check */ }
@@ -92,24 +96,42 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  let current: Record<string, number> = {};
-  try { current = JSON.parse((await kvGet(ORDER_KEY)) || '{}'); } catch { current = {}; }
+  // UNDER THE LOCK. This is a merge into a shared map — read it, apply this caller's
+  // ranks, write the whole map back — so two leaders dragging at the same time meant the
+  // second write discarded the first's moves, silently, with a 200 and a plausible count
+  // returned to both. The rank map is the ONE piece of shared board state every leader
+  // edits, which makes it the most likely of the three to collide in practice.
+  //
+  // The read, the merge and the write all have to be inside the section: locking only
+  // the write would still merge onto a stale copy.
+  const { value: stored, contended } = await withKvLock(ORDER_KEY, async () => {
+    let current: Record<string, number> = {};
+    try { current = JSON.parse((await kvGet(ORDER_KEY)) || '{}'); } catch { current = {}; }
 
-  for (const [taskId, rank] of Object.entries(set)) {
-    const id = String(taskId).replace(/[^A-Za-z0-9]/g, '');
-    const n = Number(rank);
-    if (!id || !Number.isFinite(n)) continue;
-    if (allowedIds && !allowedIds.has(id)) continue;
-    current[id] = n;
-  }
+    for (const [taskId, rank] of Object.entries(set)) {
+      const id = String(taskId).replace(/[^A-Za-z0-9]/g, '');
+      const n = Number(rank);
+      if (!id || !Number.isFinite(n)) continue;
+      if (allowedIds && !allowedIds.has(id)) continue;
+      current[id] = n;
+    }
 
-  const keys = Object.keys(current);
-  if (keys.length > MAX_STORED) {
-    for (const k of keys.slice(0, keys.length - MAX_STORED)) delete current[k];
-  }
+    const keys = Object.keys(current);
+    if (keys.length > MAX_STORED) {
+      for (const k of keys.slice(0, keys.length - MAX_STORED)) delete current[k];
+    }
 
-  const stored = await kvPut(ORDER_KEY, JSON.stringify(current), ORDER_TTL);
-  if (!stored) return json({ ok: false, error: 'STORE_FAILED', message: 'Could not save the order — try again.' }, 200);
+    const ok = await kvPut(ORDER_KEY, JSON.stringify(current), ORDER_TTL);
+    return ok ? Object.keys(current).length : null;
+  });
 
-  return json({ ok: true, count: Object.keys(current).length }, 200);
+  if (stored === null) return json({ ok: false, error: 'STORE_FAILED', message: 'Could not save the order — try again.' }, 200);
+
+  // Logged, not surfaced. withKvLock fails open, so the write went through either way —
+  // but a section that ran without the lock is the one case where a lost update is still
+  // possible, and it should be visible in the logs rather than inferred later from a
+  // leader saying their order "jumped back".
+  if (contended) console.log('[PriorityOrder] wrote without the lock — contended by another writer');
+
+  return json({ ok: true, count: stored }, 200);
 }

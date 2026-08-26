@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { canWrite } from '@/lib/roles';
+import { rateLimit } from '@/lib/ratelimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +24,11 @@ export async function POST(request: NextRequest) {
   if (!canWrite(session.user.role)) {
     return NextResponse.json({ ok: false, error: 'FORBIDDEN' }, { status: 403 });
   }
+
+  // The one path in this app that sends a message out of the building, so the tightest
+  // budget of the set.
+  const limited = await rateLimit('notify', session.user.email);
+  if (limited) return limited;
 
   const webhook = process.env.CLIQ_WEBHOOK_URL;
   if (!webhook) return NextResponse.json({ ok: true, sent: false, reason: 'CLIQ_WEBHOOK_URL not configured' });

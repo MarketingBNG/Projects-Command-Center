@@ -392,3 +392,31 @@ failure by design.
 - The 99-project scan still exists. A portal-level filtered query would replace it,
   but the filter grammar needs verifying first (status must be passed as option IDs;
   `pattern` must use uppercase `AND`).
+
+## The `deepmerge-ts` override in package.json
+
+`package.json` carries one `overrides` entry:
+
+```json
+"overrides": { "deepmerge-ts": "^8.0.2" }
+```
+
+**Why.** `prisma` 7.10.0 depends on `@prisma/config`, which pins `deepmerge-ts` 7.1.5.
+That version carries GHSA-ggr8-5vv4-36mx (stack exhaustion when merging recursive object
+graphs), reported as three high-severity advisories by `npm audit`. The advisory is real
+but unreachable here — the only thing `@prisma/config` merges is `prisma.config.ts`, a file
+we write — so it was never an exploitable path in this app.
+
+**Why an override rather than a version bump.** The only Prisma release that ships a fixed
+`deepmerge-ts` is 8.0.0-rc, a release candidate. Pulling a pre-release ORM into a
+production dashboard to silence an advisory in a config parser is the wrong trade. The
+override lifts just that transitive package to 8.0.2, which is API-compatible for the
+`merge` call `@prisma/config` makes.
+
+**Verified after applying it:** `npx prisma validate` loads `prisma.config.ts` and reports
+the schema valid; `npx prisma generate` produces the client; `npm audit` reports zero
+vulnerabilities; the full suite and the production build pass.
+
+**When to remove it.** As soon as `prisma` ships a stable release depending on
+`deepmerge-ts` 8 — then drop the `overrides` block and confirm `npm audit` is still clean.
+Leaving a stale override is how a dependency gets silently pinned behind its own upstream.

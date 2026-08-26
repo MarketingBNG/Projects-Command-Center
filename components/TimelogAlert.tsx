@@ -74,7 +74,14 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
   // No suppression needed now that `load` is stable. The old version carried an
   // eslint-disable comment INSIDE the effect body, so it applied to the wrong line and
   // suppressed nothing — the warning it was meant to hide was live the whole time.
-  useEffect(() => { load(); }, [load]);
+  // An IIFE with a cancel flag rather than a bare `load()`. The setState inside lands
+  // after an await, but the banner can outlive the fetch when a view changes, and the
+  // effect body must not appear to set state synchronously.
+  useEffect(() => {
+    let alive = true;
+    (async () => { if (alive) await load(); })();
+    return () => { alive = false; };
+  }, [load]);
 
   const full = user.role === 'partner' || user.role === 'controller';
   const a = buildTimelogAlert(status, user.email, full);

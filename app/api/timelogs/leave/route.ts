@@ -15,6 +15,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
+import { rateLimit } from '@/lib/ratelimit';
 import { kvDelete } from '@/lib/redis';
 import { readLeave, writeLeave, type LeaveRow } from '@/lib/leave';
 
@@ -26,12 +27,15 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 async function gate() {
   const session = await getSession();
   if (!session?.user?.email) {
-    return { error: NextResponse.json({ error: 'SESSION_EXPIRED', message: 'Sign in to the dashboard first.' }, { status: 401 }) };
+    return { error: NextResponse.json({ error: 'SESSION_EXPIRED', message: 'Sign in to the dashboard first.' }, { status: 401 }), email: '' };
   }
   if (!['partner', 'controller'].includes(session.user.role || '')) {
-    return { error: NextResponse.json({ error: 'FORBIDDEN', message: 'Only a partner or controller can edit the leave list.' }, { status: 403 }) };
+    return { error: NextResponse.json({ error: 'FORBIDDEN', message: 'Only a partner or controller can edit the leave list.' }, { status: 403 }), email: '' };
   }
-  return { error: null };
+  // The email is returned as well as the verdict: the POST below needs an identity to
+  // rate-limit against, and re-reading the session for it would be a second round trip
+  // to answer a question this function already answered.
+  return { error: null, email: session.user.email };
 }
 
 export async function GET() {
@@ -41,8 +45,13 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { error } = await gate();
+  const { error, email } = await gate();
   if (error) return error;
+
+  // This rewrites the WHOLE leave document on every call, so a loop here is expensive
+  // and also busts the shared weekly cache each time.
+  const limited = await rateLimit('leave', email);
+  if (limited) return limited;
 
   let body: { leave?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: 'BAD_JSON' }, { status: 400 }); }

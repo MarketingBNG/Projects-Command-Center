@@ -25,6 +25,21 @@ import { sessionCookie } from './session.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ORIGIN = process.env.SHOOT_ORIGIN || 'http://localhost:3000';
 
+// NOT 'networkidle'. This app never reaches network idle by design: AppShell polls the
+// snapshot every 30s while the tab is visible (LIVE_REFRESH_MS) and pulls the shared
+// priority order every 60s, and `next dev` adds its own long-poll on top. So the wait
+// either got lucky or spent its full 30s and threw — and it threw on the LAST capture of
+// the run, so `login.png` was the one shot the harness reliably failed to take:
+//   page.goto: Timeout 30000ms exceeded.
+//     - navigating to "http://localhost:3000/", waiting until "networkidle"
+//
+// domcontentloaded is the honest wait here. It was never the real signal anyway: every
+// call site already follows its goto with an explicit waitForSelector for the thing it is
+// about to photograph, plus settle() (see the note on settle below), and those are what
+// actually establish that the page is ready. This just stops the run hanging on a
+// condition that cannot occur.
+const WAIT_UNTIL = 'domcontentloaded';
+
 // A partner sees every tab, so one identity covers the widest surface — but NOT the
 // whole app. Manager and member get a different tab set (getTabsForRole), a different
 // Today (TodayManager / TodayMember, which are separate components, not a partner view
@@ -118,7 +133,7 @@ async function main() {
   console.log(`shooting -> ${outDir}`);
   for (const vp of VIEWPORTS) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto(ORIGIN, { waitUntil: 'networkidle' });
+    await page.goto(ORIGIN, { waitUntil: WAIT_UNTIL });
     await page.waitForSelector('.nav-item', { timeout: 30_000 });
     await page.waitForTimeout(800);
     await blurAnyInput(page);
@@ -150,7 +165,7 @@ async function main() {
   // The two dialogs, at the widest viewport. '?' is the shortcut list, 'n' the task
   // form — the one that broke. Neither is submitted.
   await page.setViewportSize(VIEWPORTS[0]);
-  await page.goto(ORIGIN, { waitUntil: 'networkidle' });
+  await page.goto(ORIGIN, { waitUntil: WAIT_UNTIL });
   await page.waitForSelector('.nav-item', { timeout: 30_000 });
   await page.waitForTimeout(800);
   await blurAnyInput(page);
@@ -180,7 +195,7 @@ async function main() {
       viewport: VIEWPORTS[0], locale: 'en-IN', timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce',
     });
     const p2 = await anon.newPage();
-    await p2.goto(ORIGIN, { waitUntil: 'networkidle' });
+    await p2.goto(ORIGIN, { waitUntil: WAIT_UNTIL });
     // Wait for the login box itself, not just the page: the app renders an
     // "Initializing…" splash first, and settle() happily calls that stable — which
     // captured the splash instead of LoginScreen and reported it as a 1.6% diff.
@@ -382,7 +397,7 @@ async function installFixture(ctx, record) {
  */
 async function captureExtras(page, shot, blurAnyInput, hideVolatile) {
   const goHome = async () => {
-    await page.goto(ORIGIN, { waitUntil: 'networkidle' });
+    await page.goto(ORIGIN, { waitUntil: WAIT_UNTIL });
     await page.waitForSelector('.nav-item', { timeout: 30_000 });
     await page.waitForTimeout(700);
     await blurAnyInput(page);

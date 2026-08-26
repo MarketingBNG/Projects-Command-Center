@@ -1,3 +1,4 @@
+import { istDayNumFromMs } from './format.ts';
 // Date formatting for Zoho Projects WRITES.
 //
 // Reads and writes do not use the same string. Everything inside this app speaks
@@ -28,6 +29,25 @@ const IST_OFFSET_MS = 5.5 * 3600 * 1000;
  * cleared date: silently posting a malformed or empty due date would either be
  * rejected by Zoho or, worse, wipe a date the user never touched.
  */
+/**
+ * Today as an IST YYYY-MM-DD.
+ *
+ * ONE DEFINITION. This existed twice, in two components, with two different spellings of
+ * the same arithmetic: TaskTable went through istDayNumFromMs (the shared IST day helper)
+ * and useLeaveEmails did a bare `now + 5.5h` offset. They agree today, which is exactly
+ * how that kind of duplicate survives — until one of them is "fixed" for a DST or offset
+ * edge the other does not know about. It goes through istDayNumFromMs, which is the rule
+ * every date-driven view in this app already compares against.
+ *
+ * `now` is a parameter so callers in a render path can pass a value they already hold
+ * rather than reading the clock: Date.now() inside a component body is an impure render
+ * (see react-hooks/purity), and this function must not be the thing that makes a caller
+ * impure. Event handlers may call it with no argument.
+ */
+export function istTodayIso(now: number = Date.now()): string {
+  return new Date(istDayNumFromMs(now) * 86400000).toISOString().slice(0, 10);
+}
+
 export function toZohoDate(iso: string | null | undefined): string | null {
   const m = String(iso || '').match(ISO_DAY);
   if (!m) return null;

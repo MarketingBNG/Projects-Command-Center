@@ -80,3 +80,53 @@ export async function kvLock(key: string, ttlSeconds: number): Promise<boolean> 
     return true;
   }
 }
+
+/**
+ * Run a read-modify-write under the lock, so a concurrent writer cannot erase it.
+ *
+ * WHY THIS EXISTS. Three endpoints stored a JSON document in one key and updated it by
+ * reading the whole thing, mutating it in memory and writing it all back:
+ *   /api/task-request    POST (append a request) and DELETE (mark one resolved)
+ *   /api/priority-order  POST (merge a drag payload into the rank map)
+ * With no lock, two writers overlapping in that window means the second write erases
+ * the first — and both answered 200 {ok:true}, so the loss was silent. The realistic
+ * case is mundane and very hard to diagnose: two members submit a task request in the
+ * same second and one of them simply never appears in the leader's queue.
+ *
+ * kvLock (above) already had exactly the primitive needed and only one caller, the
+ * sweep. This wraps it in the acquire/retry/release shape a short critical section
+ * wants, so the three call sites do not each hand-roll it.
+ *
+ * FAILS OPEN, in two directions, and both are deliberate:
+ *   * no store configured — kvLock returns true, so the work runs. Same reasoning as
+ *     the sweep: no store means nothing to race over.
+ *   * lock still held after the retries — the work runs anyway rather than refusing.
+ *     A dropped task request is bad; refusing a request the member watched themselves
+ *     submit is worse, and the window is milliseconds. `contended` says which happened
+ *     so a caller that wants to log it can.
+ *
+ * The lock is always released, including when `work` throws — otherwise one failed
+ * write would block the key for the whole TTL.
+ */
+export async function withKvLock<T>(
+  key: string,
+  work: () => Promise<T>,
+  opts: { ttlSeconds?: number; attempts?: number; waitMs?: number } = {},
+): Promise<{ value: T; contended: boolean }> {
+  // 5s TTL: long enough for a Redis round trip plus JSON work, short enough that a
+  // process killed mid-section cannot park the key for meaningfully long.
+  const { ttlSeconds = 5, attempts = 4, waitMs = 60 } = opts;
+  const lockKey = `lock:${key}`;
+
+  let held = false;
+  for (let i = 0; i < attempts; i++) {
+    if (await kvLock(lockKey, ttlSeconds)) { held = true; break; }
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+
+  try {
+    return { value: await work(), contended: !held };
+  } finally {
+    if (held) await kvDelete(lockKey);
+  }
+}

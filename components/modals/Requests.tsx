@@ -36,7 +36,16 @@ export function RequestTaskModal({ show, onClose }: { show: boolean; onClose: ()
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
-  useEffect(() => { if (show) setForm({ name: '', due: '', priority: '', notes: '' }); }, [show]);
+  // Adjusted during render when `show` flips, not synced by an effect. Radix unmounts the
+  // dialog's CONTENT on close but this component stays mounted holding the state, which is
+  // why a reset was needed at all — and doing it in an effect meant the first render of a
+  // reopened dialog showed the previous session's values. See the longer note in
+  // components/SavedViews.tsx.
+  const [wasShown, setWasShown] = useState(show);
+  if (show !== wasShown) {
+    setWasShown(show);
+    if (show) setForm({ name: '', due: '', priority: '', notes: '' });
+  }
 
   const submit = async () => {
     if (!form.name.trim()) { toast('Task description is required', 'warn'); return; }
@@ -112,7 +121,16 @@ export function RequestsModal({
     }
   };
 
-  useEffect(() => { if (show) load(); }, [show]);
+  // The load is async, so its setState lands after an await — but it needs a cancel flag
+  // regardless: without one, a queue that arrives after the dialog closed writes to an
+  // unmounted tree. The IIFE is also what keeps the call out of the effect body's
+  // synchronous path.
+  useEffect(() => {
+    if (!show) return;
+    let alive = true;
+    (async () => { if (alive) await load(); })();
+    return () => { alive = false; };
+  }, [show]);
 
   const dismiss = async (id: string) => {
     try { await fetch('/api/task-request?id=' + encodeURIComponent(id), { method: 'DELETE' }); } catch { /* refreshed below either way */ }

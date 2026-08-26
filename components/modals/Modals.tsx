@@ -50,20 +50,30 @@ export function TaskModal({
   const [projQuery, setProjQuery] = useState('');
   const toast = useToast();
 
-  useEffect(() => {
-    // new Date() in an effect, not in render — it would differ between passes.
+  // Adjusted during render on the open transition, not synced by an effect. Two things
+  // changed to make that possible:
+  //
+  //   * The DEFAULT DUE DATE moved to the caller. This used to read
+  //     `new Date().toISOString()` here, with a comment explaining it had to stay in an
+  //     effect because it "would differ between passes" — which is precisely the impurity
+  //     react-hooks/purity flags. AppShell now stamps today's IST date into `prefill` in
+  //     the click handler that opens this dialog, where reading a clock is entirely
+  //     legitimate. So the seed is a pure function of props.
+  //   * `prefill` is still read only on the open transition, so re-seeding cannot
+  //     overwrite what the leader has typed. That was the reason for the eslint-disable on
+  //     the old dependency array; the guard is now structural rather than suppressed.
+  const [wasShown, setWasShown] = useState(show);
+  if (show !== wasShown) {
+    setWasShown(show);
     if (show) {
       setForm({
         name: prefill?.name || '',
-        due: prefill?.due || new Date().toISOString().split('T')[0],
+        due: prefill?.due || '',
         priority: '', description: '',
       });
       setProjQuery('');
     }
-    // `prefill` is read only at open time on purpose: re-seeding while the leader is
-    // typing would overwrite their edits.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [show]);
+  }
 
   const set = (k: keyof NewTask, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -218,9 +228,19 @@ export function LeaveModal({ show, onClose }: { show: boolean; onClose: () => vo
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
+  // Adjusted during render when `show` flips, not synced by an effect. Radix unmounts the
+  // dialog's CONTENT on close but this component stays mounted holding the state, which is
+  // why a reset was needed at all — and doing it in an effect meant the first render of a
+  // reopened dialog showed the previous session's values. See the longer note in
+  // components/SavedViews.tsx.
+  const [leaveWasShown, setLeaveWasShown] = useState(show);
+  if (show !== leaveWasShown) {
+    setLeaveWasShown(show);
+    if (show) setMsg('');
+  }
+
   useEffect(() => {
     if (!show) return;
-    setMsg('');
     fetch('/api/timelogs/leave', { headers: { Accept: 'application/json' } })
       .then((r) => (r.ok ? r.json() : { leave: [] }))
       .then((d) => setText((d.leave || [])

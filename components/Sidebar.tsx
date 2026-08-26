@@ -52,10 +52,18 @@ export default function Sidebar({
   // localStorage, not the store: it is a per-browser preference, not shared state, and
   // the reducer is replayed from the server payload on every sweep. Wrapped because a
   // private window or blocked site data makes the accessor itself throw.
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => {
-    try { setCollapsed(localStorage.getItem('sb-collapsed') === '1'); } catch { /* default */ }
-  }, []);
+  // Read ONCE, in a lazy initialiser, not in a mount effect. The effect version rendered
+  // the sidebar expanded and then collapsed it a render later, which is a visible jump on
+  // every page load for anyone who prefers it collapsed — and it set state synchronously
+  // inside an effect, which is what the rule flags.
+  //
+  // Safe as a lazy initialiser because this component never renders on the server: AppShell
+  // mounts only once useSession() reports a session, so there is no server HTML for the
+  // client to disagree with. Still wrapped, because the accessor itself throws in a private
+  // window or with site data blocked.
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('sb-collapsed') === '1'; } catch { return false; }
+  });
   const toggle = () => setCollapsed((v) => {
     try { localStorage.setItem('sb-collapsed', v ? '0' : '1'); } catch { /* preference is lost, nothing else */ }
     return !v;

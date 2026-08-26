@@ -7,7 +7,8 @@
 // therefore a first-class failure condition here, and an external monitor watching
 // this endpoint must go red while the dashboard is quietly serving old numbers.
 
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { isKeyedCaller } from '@/lib/http';
 import { kvGet, redis } from '@/lib/redis';
 import { LAST_DATA_OK_KEY, ROSTER_BUILT_KEY } from '@/lib/cache';
 import { BOARD_STALE_MS } from '@/lib/freshness';
@@ -32,7 +33,7 @@ const STALE_AFTER_MIN = 90;
  */
 const SNAPSHOT_STALE_AFTER_MIN = Math.round(BOARD_STALE_MS / 60000);
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const hasKv = !!redis();
   const hasId = !!process.env.ZOHO_CLIENT_ID;
   const hasSec = !!process.env.ZOHO_CLIENT_SECRET;
@@ -104,6 +105,37 @@ export async function GET() {
   else                  verdict = 'ACTION NEEDED: no Zoho refresh token. The Zoho service token must be re-issued.';
 
   const ok = ready && canSelfHeal && !isStale && !snapshotStale && dbReachable !== false;
+
+  // ── WHO GETS THE DETAIL ─────────────────────────────────────────────────────
+  // This endpoint has no session gate, deliberately, so an uptime monitor can watch it.
+  // But it was answering EVERY anonymous caller with a full inventory of the deployment:
+  // which secrets are set, whether the database is reachable, the exact config-fault
+  // string when DATABASE_URL is malformed, the last Zoho refresh error, and how stale the
+  // board currently is.
+  //
+  // None of that is a credential. Together it is a reconnaissance report — it tells an
+  // unauthenticated caller precisely which integration is broken and how long the
+  // dashboard has been running on old numbers, which is the window in which "the
+  // dashboard is down, I need the Zoho token re-issued" is most likely to work on
+  // somebody.
+  //
+  // So the detail now needs the same shared key the sweep and the integrity pass accept,
+  // and everyone else gets the two things a monitor actually uses: the status code and a
+  // one-line verdict. The 503-on-stale contract is UNCHANGED for both — that is the whole
+  // point of this endpoint and the founding incident's only external alarm.
+  const detailed = isKeyedCaller(request);
+  if (!detailed) {
+    return NextResponse.json({
+      ok,
+      ts: new Date().toISOString(),
+      // Deliberately not `verdict`. The full verdict strings name the specific fault
+      // ("DATABASE_URL is set but unusable (unrecognised protocol)"), which is the
+      // reconnaissance this gate exists to withhold. A monitor needs to know that
+      // something is wrong and that a human should look; it does not need to know what.
+      status: ok ? 'healthy' : 'degraded',
+      detail: 'Authenticate with the monitoring key to see which checks failed.',
+    }, { status: ok ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });
+  }
 
   return NextResponse.json({
     ok,

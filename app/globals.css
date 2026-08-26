@@ -163,7 +163,17 @@
     color-scheme:dark;
     --bg:#0F1117;--bg2:#161B27;--bg3:#1E2435;--bg4:#252B3B;
     --border:#2A3047;--border2:#3A4060;
-    --text:#E8EAF0;--text2:#9BA3C0;--text3:#5C6580;
+    /* --text3 WAS #5C6580, which is 3.26:1 on --bg and 2.44:1 on --bg4 — below the 4.5:1
+       WCAG AA needs for text, in all 136 places it is used, at 11-13px. It is not
+       decoration: it carried the topbar's "123 in this view" subtitle, the role label
+       under the signed-in name, and the TASK NAME inside every board chip — which put the
+       least legible tone on the thing the board exists to be scanned for, with the client
+       name beside it in full-strength --text. The hierarchy was inverted.
+       #8B93B0 clears AA on every surface it actually sits on (bg 6.20, bg2 5.65,
+       bg3 5.08, bg4 4.64) and stays clearly separated from --text2 above it.
+       --text4 keeps the old value for NON-TEXT use only — hairlines, chip edges,
+       decorative glyphs. Anything a person reads belongs on --text3 or brighter. */
+    --text:#E8EAF0;--text2:#9BA3C0;--text3:#8B93B0;--text4:#5C6580;
     --accent:#4F8EF7;--accent2:#3D7AE5;
     --green:#22C55E;--yellow:#F59E0B;--red:#EF4444;
     --purple:#A855F7;--cyan:#06B6D4;--orange:#F97316;
@@ -179,7 +189,38 @@
   ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
   input,select,textarea,button{font-family:var(--font)}
-  input:focus,select:focus,textarea:focus{outline:none}
+
+  /* ── KEYBOARD FOCUS ──────────────────────────────────────────────────────────
+     This used to be `input:focus,select:focus,textarea:focus{outline:none}` and nothing
+     else. Nineteen raw form controls across eleven components style themselves off these
+     bare-element rules — BulkBar, DetailPanel, CloseOut, Modals, Scorecard, SavedViews,
+     SettingsPanel, SortBar, TabPanels, TaskTable and Board — and not one of them declared
+     a replacement, so every one of them had NO visible focus state at all.
+
+     That is worse here than it would be in most apps, because this one is deliberately
+     keyboard-first: there is a shortcuts modal, '/' focuses the search field (see
+     Shortcuts.tsx), and the screenshot harness navigates entirely by keyboard. Pressing
+     '/' moved the caret into a box with nothing on screen to say so.
+
+     :focus-visible, not :focus, so the ring appears for keyboard and assistive-tech
+     focus and stays out of the way of a mouse click — which is the whole reason the
+     blanket reset was reached for in the first place. box-shadow rather than outline
+     follows the shape of the rounded controls, and the 1px inset keeps it legible
+     against both --bg2 and --bg3 grounds.
+
+     The shadcn controls in components/ui/ carry their own focus-visible ring and are
+     unaffected: these selectors are element-level, so a component that sets its own
+     ring via a class still wins. */
+  input:focus-visible,select:focus-visible,textarea:focus-visible{
+    outline:none;
+    box-shadow:0 0 0 1px var(--bg),0 0 0 3px var(--accent)}
+  /* Buttons and anything explicitly made focusable — the sidebar rows, the topbar
+     pills, the board chips. Same ring so focus reads identically wherever it lands. */
+  button:focus-visible,[tabindex]:focus-visible,a:focus-visible,summary:focus-visible{
+    outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius)}
+  /* Mouse and touch stay quiet, which is what the original reset was protecting. */
+  input:focus:not(:focus-visible),select:focus:not(:focus-visible),
+  textarea:focus:not(:focus-visible),button:focus:not(:focus-visible){outline:none}
 
   /* ── LOGIN ── */
 
@@ -210,8 +251,44 @@
 
   /* ── TAB PANELS ── */
   /* ── v27.40 swimlane board ─────────────────────────────────────────────── */
+  /* .bd-edge wraps .bd-scroll from OUTSIDE. The containment/sticky chain this file
+     warns about is .bd-scroll > .bd-grid > .bd-row; adding a parent above .bd-scroll
+     does not touch it, and is the only safe place to hang an overlay, because a
+     pseudo-element on .bd-scroll itself would scroll away with the content. */
+  .bd-edge{position:relative}
+  /* THE SCROLL CUE. The board needs ~960px and shows eight columns, so below about
+     1200px the rightmost column — Urgent, which is a priority signal rather than a date
+     bucket — is cut off at the container edge. .bd-scroll has always had overflow-x:auto
+     so it DID scroll; the problem was that nothing said so. The horizontal scrollbar
+     sits at the bottom of a grid that is thousands of pixels tall, so it is never on
+     screen, and a sliced chip with no scrollbar reads as a rendering bug rather than as
+     "there is more this way".
+     pointer-events:none so it cannot eat a click or a drag onto the last column.
+     Gated on .bd-edge-on, which components/views/Board.tsx sets only while the grid is
+     ACTUALLY overflowing. Unconditional, it dimmed 28px of live chip text at 1440px where
+     the board fits and there is nothing to scroll to — CSS cannot ask an element whether
+     it overflows, so the component measures it. */
+  .bd-edge-on::after{content:'';position:absolute;top:0;right:0;bottom:0;width:28px;
+    border-radius:0 var(--radius2) var(--radius2) 0;pointer-events:none;
+    background:linear-gradient(to right,transparent,rgba(15,17,23,.85))}
   .bd-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius2);background:var(--bg2)}
+  /* A visible track, rather than the 6px overlay the global rule gives every scroller.
+     This is the one scroller in the app whose existence is not otherwise discoverable. */
+  .bd-scroll::-webkit-scrollbar{height:10px}
+  .bd-scroll::-webkit-scrollbar-thumb{background:var(--border2);border-radius:5px}
+  .bd-scroll{scrollbar-color:var(--border2) transparent}
   .bd-grid{min-width:960px}
+  /* THE PERSON COLUMN STAYS PUT. This is a swimlane board: scroll the name out of view
+     and every chip on screen belongs to nobody. Sticky rather than a separate frozen
+     table so it remains one grid and the row heights cannot drift apart.
+     It works despite .bd-row carrying content-visibility:auto (which implies
+     contain:layout style paint): paint containment clips at the row's own box, and the
+     row is as wide as the whole grid, so the sticky child never needs to paint outside
+     it. Verified by screenshot at 1024px, not by reading the spec — see
+     tools/visual/shots. If a future change moves the containment onto an ancestor of
+     .bd-row, this stops working and the fix is to move it back, not to drop the sticky. */
+  .bd-row > :first-child{position:sticky;left:0;z-index:1;background:var(--bg2)}
+  .bd-row.bd-head > :first-child{z-index:3;background:var(--bg3)}
   .bd-row{display:grid;/* --bd-cols is set on .bd-grid by components/views/Board.tsx, which sizes each
      column by whether anything is actually in it — the fallback here is the old
      even split, and is what renders if that property ever goes missing. */

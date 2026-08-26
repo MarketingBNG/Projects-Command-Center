@@ -25,6 +25,7 @@ import { getSession } from '@/lib/auth';
 import {
   LAST_DATA_OK_KEY, ROSTER_BUILT_KEY, ROSTER_TASKS_KEY, ZOHO_PORTAL_ID, ZOHO_V3_BASE,
 } from '@/lib/cache';
+import { conditional, isKeyedCaller } from '@/lib/http';
 import { kvDelete, kvGet, kvLock, kvPut } from '@/lib/redis';
 import { ALL_ROSTER, isFullAccess } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
@@ -88,18 +89,14 @@ const DATA_TTL = 48 * 60 * 60;
 const LOCK_TTL = 120;
 
 
-/**
- * Optional shared-key auth, so the sweep can be driven from a terminal or an external
- * scheduler without a browser session. Nothing in the app relies on it — the sweep is
- * normally started by a signed-in client (see components/AppShell.tsx). Left in place
- * because recovering a broken index at 2am should not require signing in.
- */
-function isKeyedCaller(request: NextRequest): boolean {
-  const secret = (process.env.CRON_SECRET || '').trim();
-  if (!secret) return false;
-  const header = request.headers.get('authorization') || '';
-  return header === `Bearer ${secret}` || request.headers.get('x-cron-key') === secret;
-}
+// Optional shared-key auth, so the sweep can be driven from a terminal or an external
+// scheduler without a browser session. Nothing in the app relies on it — the sweep is
+// normally started by a signed-in client (see components/AppShell.tsx). Kept because
+// recovering a broken index at 2am should not require signing in.
+//
+// The local copy of this predicate is gone: it was one of three verbatim duplicates,
+// compared a secret with === and accepted a bare x-cron-key header. isKeyedCaller in
+// lib/http.ts is now the single definition — constant-time, Authorization only.
 
 // ── SELF-CONTINUATION ─────────────────────────────────────────────────────────
 // A full sweep is ~14 chunks, and each chunk is one request that returns as soon as it
@@ -244,9 +241,13 @@ export async function GET(request: NextRequest) {
         try {
           const d = JSON.parse(cached);
           const openTasks = (d.tasks || []).filter((t: SweptTask) => !t.closed);
-          return NextResponse.json(
-            { ...d, tasks: openTasks, filtered: 'open', counts: { ...d.counts, returned: openTasks.length } },
-            { status: 200, headers: { 'X-Cache': 'HIT' } });
+          // Conditional: this is the 1.36 MB the board re-fetches every 30s, and it only
+          // changes when a sweep completes. See lib/http.ts for why the validator hashes
+          // the FILTERED body rather than reusing the sweep's build stamp.
+          return conditional(
+            request,
+            JSON.stringify({ ...d, tasks: openTasks, filtered: 'open', counts: { ...d.counts, returned: openTasks.length } }),
+            { 'X-Cache': 'HIT' });
         } catch (e) {
           console.error('[RosterTasks] cached payload unparseable:', (e as Error).message);
           return NextResponse.json({
@@ -255,7 +256,7 @@ export async function GET(request: NextRequest) {
           }, { status: 500 });
         }
       }
-      return new NextResponse(cached, { status: 200, headers: { 'Content-Type': 'application/json', 'X-Cache': 'HIT' } });
+      return conditional(request, cached, { 'X-Cache': 'HIT' });
     }
     const cur = await kvGet(CUR_KEY);
     return NextResponse.json({

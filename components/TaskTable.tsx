@@ -10,7 +10,8 @@
 
 import { CalendarCheck2, ExternalLink, Flame } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { avatarProps, isOverdue, istDayNumFromMs, isToday, priClass, progColor, statClass, statLabel } from '@/lib/format';
+import { avatarProps, isOverdue, isToday, priClass, progColor, statClass, statLabel } from '@/lib/format';
+import { istTodayIso } from '@/lib/zoho-date';
 import {
   Avatar as AvatarChip, NoTasks, StatusChip, PriBadge, StatCard as LayoutStatCard,
 } from '@/components/ui/layout';
@@ -70,12 +71,6 @@ export function ttCols(tasks: Task[], preset: ColPreset = 'cols5', selectable = 
       progress ? w.progress : null, priority ? w.priority : null]
       .filter(Boolean).join(' '),
   };
-}
-
-/** Today as an IST YYYY-MM-DD. The same calendar day every view compares against —
- *  a US partner clicking "due today" must write the day their IST colleagues see. */
-function istTodayIso(): string {
-  return new Date(istDayNumFromMs(Date.now()) * 86400000).toISOString().slice(0, 10);
 }
 
 /** What a row can do without opening anything. Each is optional so a view only offers

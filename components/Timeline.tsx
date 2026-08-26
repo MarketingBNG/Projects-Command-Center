@@ -72,9 +72,17 @@ export default function Timeline({
   const [auditErr, setAuditErr] = useState(false);
   const full = isFullAccess(user.role);
 
-  useEffect(() => {
+  // Reset during render rather than at the top of the effect: the audit list belongs to a
+  // task, and an effect-based reset renders the PREVIOUS task's activity rows under the new
+  // task's heading for one frame. See the longer note in DetailPanel.tsx.
+  const [shownId, setShownId] = useState(task.zohoTaskId);
+  if (task.zohoTaskId !== shownId) {
+    setShownId(task.zohoTaskId);
     setAudit([]);
     setAuditErr(false);
+  }
+
+  useEffect(() => {
     if (!full || !task.zohoTaskId) return;
     let cancelled = false;
     fetch(`/api/audit?days=90&taskId=${encodeURIComponent(task.zohoTaskId)}`, {

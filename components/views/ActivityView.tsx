@@ -17,13 +17,16 @@ import {
 import { activeNowTasks, daysSinceTouch, evidenceChips, isOpenTask, stalledTasks } from '@/lib/tasks';
 import { matchMemberByName, taskOwnerMembers } from '@/lib/roles';
 import type { Task } from '@/lib/types';
+import { useNowMinute } from '@/lib/use-now';
 
 export default function ActivityView({
   kind, tracked, onOpen,
 }: {
   kind: 'active' | 'stalled'; tracked: Task[]; onOpen: (id: string) => void;
 }) {
-  const now = Date.now();
+  // To the minute, and via a store subscription rather than a render-time clock read —
+  // both severity buckets below are day-scale, so a minute is ample. See lib/use-now.ts.
+  const now = useNowMinute();
   // ── SEVERITY, BECAUSE 2,012 IS NOT A SIGNAL ─────────────────────────────────
   // Measured on the live index: 2,012 of 2,266 open tasks have gone untouched for 14
   // days or more. A badge reading 2,012 is not an alert, it is wallpaper — nobody opens

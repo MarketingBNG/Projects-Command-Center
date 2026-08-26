@@ -23,6 +23,7 @@ import { ArrowRight, X } from 'lucide-react';
 import { MOVE, when } from '@/lib/motion';
 import { isOverdue } from '@/lib/format';
 import type { Task } from '@/lib/types';
+import { useNowMinute } from '@/lib/use-now';
 
 /** One task, small enough that 2,300 of them fit comfortably in localStorage. */
 interface Mark { s: string; d: string; p: number }
@@ -57,13 +58,21 @@ interface Change { kind: 'done' | 'newlyOverdue' | 'appeared' | 'moved'; task: T
 
 export default function WhatChanged({ tasks }: { tasks: Task[] }) {
   const still = useReducedMotion();
-  const [baseline, setBaseline] = useState<Baseline | null>(null);
+  const [baseline] = useState<Baseline | null>(() => readBaseline());
+  // Both the MIN_GAP_MS check and the "N hours ago" line read the clock during render.
+  // To the minute is plenty for a digest measured in hours. See lib/use-now.ts.
+  const now = useNowMinute();
   const [dismissed, setDismissed] = useState(false);
 
   // Read ONCE per mount, before anything is written — otherwise the effect that stamps
   // the new baseline would be the thing the diff compares against, and the digest would
   // always be empty.
-  useEffect(() => { setBaseline(readBaseline()); }, []);
+  //
+  // A lazy initialiser rather than a mount effect. The effect version rendered the digest
+  // with no baseline (so: nothing to report) and then re-rendered with it a pass later,
+  // which is both a wasted render and a flash of the wrong answer. Safe to read storage
+  // here because this component never renders on the server — AppShell mounts only once
+  // useSession() reports a session — and readBaseline() is wrapped against blocked storage.
 
   // Stamped only once there is a real set to stamp. Writing on an empty first render
   // would record "the portal has no tasks" as the baseline and then report all 2,266 as
@@ -76,7 +85,7 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
 
   const changes = useMemo(() => {
     if (!baseline || !tasks.length) return [];
-    if (Date.now() - baseline.at < MIN_GAP_MS) return [];
+    if (now - baseline.at < MIN_GAP_MS) return [];
     const out: Change[] = [];
     for (const t of tasks) {
       const was = baseline.marks[t.zohoTaskId];
@@ -100,7 +109,7 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
       if (was.d !== String(t.dueDate || '')) out.push({ kind: 'moved', task: t });
     }
     return out;
-  }, [baseline, tasks]);
+  }, [baseline, tasks, now]);
 
   const counts = useMemo(() => ({
     done: changes.filter((c) => c.kind === 'done').length,
@@ -111,7 +120,7 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
 
   if (dismissed || !changes.length || !baseline) return null;
 
-  const ago = Math.round((Date.now() - baseline.at) / 3600000);
+  const ago = Math.round((now - baseline.at) / 3600000);
   const parts: { label: string; tone: string }[] = [];
   if (counts.newlyOverdue) parts.push({ label: `${counts.newlyOverdue} newly overdue`, tone: 'text-[var(--red)]' });
   if (counts.done) parts.push({ label: `${counts.done} completed`, tone: 'text-[var(--green)]' });

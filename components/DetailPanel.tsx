@@ -58,19 +58,43 @@ export default function DetailPanel({
   const [live, setLive] = useState<{ status: string; progress: number; due: string; owner: string } | null>(null);
   const [liveNote, setLiveNote] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!task) return;
-    setProgress(task.progress || 0);
-    setStatus(String(task.status || 'open'));
-    setNotes(task.description || '');
+  // ── THE FORM RESETS DURING RENDER, NOT IN AN EFFECT ─────────────────────────
+  // All eight of these setState calls used to sit at the top of the effect below, keyed on
+  // the task. That is the shape React's set-state-in-effect rule exists to catch, and here
+  // it had teeth: opening task B while task A was on screen rendered ONCE with A's
+  // progress, notes and due date still in the inputs, and corrected them a render later.
+  // On a panel whose Save button writes those exact fields to Zoho, a frame showing the
+  // previous task's values in an editable form is the worst possible flicker.
+  //
+  // Setting state during render is React's documented answer for resetting state when a
+  // prop changes: the in-progress render is discarded and restarted with the new values
+  // before anything commits, so the panel is never painted holding the wrong task's data.
+  // `shownId` is what makes it fire once per task rather than every render.
+  const taskId = task?.zohoTaskId ?? null;
+  const [shownId, setShownId] = useState<string | null>(taskId);
+  if (taskId !== shownId) {
+    setShownId(taskId);
+    setProgress(task?.progress || 0);
+    setStatus(String(task?.status || 'open'));
+    setNotes(task?.description || '');
     // The portal hands dates back as MM-DD-YYYY; <input type="date"> only speaks ISO.
-    setDueDate(toIsoDate(task.dueDate));
+    setDueDate(task ? toIsoDate(task.dueDate) : '');
     setComments(null);
-    setCommentsError(null);
+    // Derivable from the task itself, so it is decided here rather than in the effect.
+    // A task with no Zoho ids can never have comments, and saying so is not a fetch
+    // result — the effect below now only reports what the NETWORK said.
+    setCommentsError(task && (!task.zohoTaskId || !task.zohoProjectId)
+      ? 'Save task to Zoho first' : null);
     setLive(null);
     setLiveNote(null);
+  }
 
-    if (!task.zohoTaskId || !task.zohoProjectId) { setCommentsError('Save task to Zoho first'); return; }
+  // The effect keeps only the NETWORK work. Its setState calls all happen inside .then/
+  // .catch, after an await, which is not what the rule objects to — and they genuinely
+  // cannot be done during render.
+  useEffect(() => {
+    if (!task) return;
+    if (!task.zohoTaskId || !task.zohoProjectId) return;   // reported above, during render
     let cancelled = false;
     fetch(`/api/zoho/portal/${process.env.NEXT_PUBLIC_ZOHO_PORTAL || 'bngadvisorsprivateltd'}/projects/${task.zohoProjectId}/tasks/${task.zohoTaskId}/comments/`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))

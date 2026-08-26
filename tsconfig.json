@@ -14,13 +14,16 @@
     // lib/* uses explicit .ts extensions on runtime imports so tools/test_*.mjs can
     // import the same modules directly under Node's native type stripping.
     "allowImportingTsExtensions": true,
-    "jsx": "preserve",
+    // react-jsx, not preserve: set by the Next 16 upgrade, which compiles JSX itself
+    // rather than handing it to the bundler untouched.
+    "jsx": "react-jsx",
     "incremental": true,
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./*"]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  // .next/dev/types is added by Next 16, which emits route types there in dev.
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
   "exclude": ["node_modules", "tools", "server.js", "functions", "public/_worker.js"]
 }

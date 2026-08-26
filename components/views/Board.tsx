@@ -18,7 +18,8 @@
 
 import { useStore } from '@/lib/store';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNowMinute } from '@/lib/use-now';
 import { initials2, taskOwnerMembers, teamColor, visibleBoardMembers } from '@/lib/roles';
 import { boardColTargetIso, RESCHEDULE_COLUMNS } from '@/lib/reschedule';
 import { boardColumnFor, boardColumnsFor, boardMemberNote, boardVisible, boardWorkingSet } from '@/lib/tasks';
@@ -34,7 +35,7 @@ const CHIP_EDGE: Record<string, string> = {
   tm: 'border-l-[var(--cyan)]',
   wk: 'border-l-[var(--purple)]',
   ur: 'border-l-[var(--red)]',
-  up: 'border-l-[var(--text3)]',
+  up: 'border-l-[var(--text4)]',
   un: 'border-l-[var(--yellow)]',
 };
 
@@ -65,32 +66,73 @@ export default function Board({
   const [dropCell, setDropCell] = useState<string | null>(null);
   const mayReschedule = !!onReschedule;
   const { state, dispatch } = useStore();
-  const now = Date.now();
+
+  // -- SEARCH IS LOCAL STATE, NOT STORE STATE ---------------------------------
+  // It used to dispatch { type: 'boardSearch' } on every keystroke. The store holds the
+  // task array as well as the UI flags and memoises its context value on [state], so a
+  // new value on any dispatch re-rendered EVERY consumer -- Sidebar, Topbar, DetailPanel,
+  // CommandPalette and all seven views -- and AppShell with them, which re-runs the
+  // project join and the scope walk that feed `tracked`. One character typed here cost a
+  // re-render of the whole application, on a 2,274-task board.
+  //
+  // Nothing outside this component ever read state.boardSearch, so it did not need to be
+  // shared at all. Local state confines a keystroke to this subtree, which is why there
+  // is no debounce here: with the cascade gone, and the derivations below memoised, there
+  // is nothing left worth deferring. A debounce would only add latency to a filter that
+  // is now cheap.
+  //
+  // boardFilter STAYS in the store: Sidebar reads it for its badge count and AppShell for
+  // the topbar's "N in this view", so that one genuinely is shared.
+  const [search, setSearch] = useState('');
+
+  // ONE CLOCK FOR THE WHOLE RENDER, to the minute. This was a bare Date.now() read in
+  // three separate places, which could straddle midnight IST mid-render and bucket two
+  // chips of the same task into different columns. It also has to be stable for the memos
+  // below to hold across renders — a fresh millisecond every time would invalidate all of
+  // them. The columns are day buckets, so a minute is far finer than anything that can
+  // change what they contain. See lib/use-now.ts for why it is a store subscription
+  // rather than a clock read.
+  const now = useNowMinute();
 
   // Same scoped set the rest of the app uses, then the working-set filter, then search.
-  let set = boardWorkingSet(tracked, state.boardFilter, now);
-  const q = state.boardSearch.trim().toLowerCase();
-  if (q) {
-    set = set.filter((t) =>
-      (t.account || '').toLowerCase().includes(q) ||
-      (t.project || '').toLowerCase().includes(q) ||
-      (t.name || '').toLowerCase().includes(q));
-  }
+  //
+  // MEMOISED. This walk, the search scan and the bucketing below all ran on every single
+  // render -- including renders caused by something entirely unrelated, like opening the
+  // detail panel or the 30s poll landing. On the real portal that is a filter plus a
+  // three-field substring scan plus a per-owner bucketing over thousands of tasks, to
+  // recompute a result that had not changed.
+  const set = useMemo(() => {
+    const working = boardWorkingSet(tracked, state.boardFilter, now);
+    const needle = search.trim().toLowerCase();
+    if (!needle) return working;
+    return working.filter((t) =>
+      (t.account || '').toLowerCase().includes(needle) ||
+      (t.project || '').toLowerCase().includes(needle) ||
+      (t.name || '').toLowerCase().includes(needle));
+  }, [tracked, state.boardFilter, search, now]);
+
+  const q = search.trim().toLowerCase();
 
   // task -> member name, then member -> column -> [tasks]
-  const cells: Record<string, Record<string, Task[]>> = {};
-  for (const t of set) {
-    const col = boardColumnFor(t, now);
-    // One chip per OWNER, not per task: a co-owned task is real work for each of them,
-    // and showing it against only the first owner is what hid 44% of this portal's
-    // tasks from the people doing them.
-    for (const m of taskOwnerMembers(t)) {
-      ((cells[m.name] ||= {})[col] ||= []).push(t);
+  const cells = useMemo(() => {
+    const out: Record<string, Record<string, Task[]>> = {};
+    for (const t of set) {
+      const col = boardColumnFor(t, now);
+      // One chip per OWNER, not per task: a co-owned task is real work for each of them,
+      // and showing it against only the first owner is what hid 44% of this portal's
+      // tasks from the people doing them.
+      for (const m of taskOwnerMembers(t)) {
+        ((out[m.name] ||= {})[col] ||= []).push(t);
+      }
     }
-  }
+    return out;
+  }, [set, now]);
 
-  const byTeam = visibleBoardMembers(user);
-  const people = Object.values(byTeam).reduce((a, b) => a + b.length, 0);
+  // visibleBoardMembers walks the roster and is pure in `user`, so it has no business
+  // re-running because a chip was dragged.
+  const byTeam = useMemo(() => visibleBoardMembers(user), [user]);
+  const people = useMemo(
+    () => Object.values(byTeam).reduce((a, b) => a + b.length, 0), [byTeam]);
   // DISTINCT tasks, not chips. This summed the per-cell chip counts, and the grid draws
   // one chip PER OWNER — deliberately, because a co-owned task is real work for each of
   // them. So the total it produced was assignments, while the sentence under it reads
@@ -104,7 +146,7 @@ export default function Board({
   // set) while this line printed 123 (what the viewer's swimlanes actually draw), two
   // numbers for one board, three inches apart. `set` and not `tracked`, so this one
   // still narrows with the search box; the badge has no search to apply.
-  const shown = boardVisible(set, user).length;
+  const shown = useMemo(() => boardVisible(set, user).length, [set, user]);
 
   // ── COLUMN WIDTHS FOLLOW THE WORK ───────────────────────────────────────────
   // The grid was `180px repeat(7,1fr)`: seven equal columns whatever they held. On the
@@ -120,21 +162,54 @@ export default function Board({
   // alignment under the sticky header.
   // Only the columns this filter can ever fill — on Focus that drops Upcoming and No
   // Date, which are empty by definition there rather than empty today.
-  const columns = boardColumnsFor(state.boardFilter);
-  const filled = new Set<string>();
-  for (const team of Object.keys(byTeam)) {
-    for (const m of byTeam[team]) {
-      for (const [k, list] of Object.entries(cells[m.name] || {})) {
-        if (list.length) filled.add(k);
+  const columns = useMemo(() => boardColumnsFor(state.boardFilter), [state.boardFilter]);
+  const gridCols = useMemo(() => {
+    const filled = new Set<string>();
+    for (const team of Object.keys(byTeam)) {
+      for (const m of byTeam[team]) {
+        for (const [k, list] of Object.entries(cells[m.name] || {})) {
+          if (list.length) filled.add(k);
+        }
       }
     }
-  }
-  // Nothing on the board at all (an empty filter, or a search that matched nothing):
-  // keep the even split rather than collapsing every column to its narrow width.
-  const cols = filled.size
-    ? columns.map((c) => (filled.has(c.k) ? 'minmax(148px,1fr)' : '76px')).join(' ')
-    : 'repeat(' + columns.length + ',1fr)';
-  const gridCols = `180px ${cols}`;
+    // Nothing on the board at all (an empty filter, or a search that matched nothing):
+    // keep the even split rather than collapsing every column to its narrow width.
+    const cols = filled.size
+      ? columns.map((c) => (filled.has(c.k) ? 'minmax(148px,1fr)' : '76px')).join(' ')
+      : 'repeat(' + columns.length + ',1fr)';
+    return `180px ${cols}`;
+  }, [byTeam, cells, columns]);
+
+  // ── THE SCROLL CUE IS SHOWN ONLY WHEN THERE IS SOMETHING TO SCROLL TO ───────
+  // The right-edge fade (.bd-edge::after) tells you the grid continues past the
+  // container, which is what was missing when the Urgent column got sliced at 1024px with
+  // no scrollbar in sight — the scrollbar lives at the bottom of a grid thousands of
+  // pixels tall, so it is never on screen.
+  //
+  // But it must not be permanent. At 1440px the board fits, and a fixed gradient there
+  // just dims 28px of real chip text for no reason — measured at 1440: the Urgent chips
+  // run right to the container edge, so the fade was darkening content nobody could
+  // scroll to reveal. CSS alone cannot ask "is this element overflowing", so it is
+  // measured.
+  //
+  // ResizeObserver rather than a window resize listener: the board's width changes when
+  // the detail panel opens and when the sidebar collapses, neither of which resizes the
+  // window.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // 1px of slack: sub-pixel layout rounding otherwise reports a permanent 0.5px
+    // overflow on a grid that visibly fits, and the cue would never turn off.
+    const measure = () => setOverflowing(el.scrollWidth - el.clientWidth > 1);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+    // Re-measured when the column template changes: a filter change rewrites --bd-cols,
+    // which changes the grid's width without resizing the scroller itself.
+  }, [gridCols]);
 
   return (
     <div>
@@ -154,8 +229,8 @@ export default function Board({
             border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1.5
             text-[12px] text-[var(--text)]"
           placeholder="Search client / task…"
-          value={state.boardSearch}
-          onChange={(e) => dispatch({ type: 'boardSearch', q: e.target.value })}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
@@ -163,11 +238,16 @@ export default function Board({
         <b>{shown}</b> open task{shown !== 1 ? 's' : ''} across{' '}
         <b>{people}</b> {people !== 1 ? 'people' : 'person'}
         {' · '}<span className="text-[var(--text3)]">
-          {state.boardFilter} view{q ? ` · "${state.boardSearch}"` : ''}
+          {state.boardFilter} view{q ? ` · "${search}"` : ''}
         </span>
       </div>
 
-      <div className="bd-scroll"><div className="bd-grid" style={{ '--bd-cols': gridCols } as React.CSSProperties}>
+      {/* bd-edge is a wrapper OUTSIDE bd-scroll, which is why it is safe: the
+          containment/sticky chain the header warns about is bd-scroll > bd-grid > bd-row,
+          and this adds a parent above all three. It exists to host the right-edge scroll
+          cue — see .bd-edge::after in globals.css. */}
+      <div className={`bd-edge${overflowing ? ' bd-edge-on' : ''}`}>
+      <div className="bd-scroll" ref={scrollRef}><div className="bd-grid" style={{ '--bd-cols': gridCols } as React.CSSProperties}>
         {/* Sticky header — must remain a direct sibling of the .bd-row rows below. */}
         <div className="bd-row bd-head">
           <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
@@ -188,7 +268,15 @@ export default function Board({
         </div>
 
         {Object.keys(byTeam).flatMap((team) => [
-          <div key={`team-${team}`} className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text3)]">{team}</div>,
+          // The label is sticky, not just the row. The team header spans the full 960px
+          // grid, so once the board became horizontally scrollable in practice — it always
+          // was, but nothing said so until the scroll cue was added — scrolling right left
+          // this band visibly empty and you could no longer tell which team's swimlanes you
+          // were looking at. Pinning the text is the same fix as the Person column, one
+          // level up. inline-block so the sticky offset applies to a positionable box.
+          <div key={`team-${team}`} className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text3)]">
+            <span className="sticky left-3 inline-block">{team}</span>
+          </div>,
           ...byTeam[team].map((m) => {
             const mine = cells[m.name] || {};
             const note = boardMemberNote(m);
@@ -265,7 +353,7 @@ export default function Board({
                             className={`mb-[3px] block truncate rounded-md border-l-[3px]
                               bg-[var(--bg3)] px-1.5 py-[3px] text-[11px] leading-[1.25]
                               [&>b]:font-bold [&>b]:text-[var(--text)] [&>span]:text-[var(--text3)]
-                              ${CHIP_EDGE[c.cls] ?? 'border-l-[var(--text3)]'}`}
+                              ${CHIP_EDGE[c.cls] ?? 'border-l-[var(--text4)]'}`}
                             title={tip}
                             draggable={mayReschedule}
                             onDragStart={mayReschedule ? (e) => {
@@ -278,10 +366,18 @@ export default function Board({
                           </div>
                         );
                       })}
+                      {/* A button: this is the only way to see tasks 6..n in a cell, and as a
+                          div it was mouse-only. aria-expanded states which way it is
+                          pointing, which the glyph alone does not convey. */}
                       {list.length > TOP_N && (
-                        <div className="cursor-pointer px-1 py-0.5 text-[10px] font-bold text-[var(--accent)]" onClick={() => dispatch({ type: 'toggleBoardCell', key })}>
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          className="cursor-pointer border-none bg-transparent px-1 py-0.5 text-left text-[10px] font-bold text-[var(--accent)]"
+                          onClick={() => dispatch({ type: 'toggleBoardCell', key })}
+                        >
                           {expanded ? '▲ less' : `+${list.length - TOP_N} more`}
-                        </div>
+                        </button>
                       )}
                     </div>
                   );
@@ -303,6 +399,7 @@ export default function Board({
           not shown here.
         </div>
       </div></div>
+      </div>
     </div>
   );
 }

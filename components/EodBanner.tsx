@@ -40,10 +40,15 @@ export default function EodBanner() {
         px-5 py-[9px] text-[13px]"
     >
       <span id="eod-msg">{msg}</span>
-      <span
-        className="ml-auto cursor-pointer font-bold"
+      {/* A button with a real name. As a bare <span onClick> the only way to dismiss this
+          banner was a mouse, and a screen reader announced the glyph rather than what it
+          does. */}
+      <button
+        type="button"
+        aria-label="Dismiss this reminder"
+        className="ml-auto cursor-pointer border-none bg-transparent font-bold text-[var(--text)]"
         onClick={() => dispatch({ type: 'dismissEod' })}
-      >✕</span>
+      >✕</button>
     </div>
   );
 }

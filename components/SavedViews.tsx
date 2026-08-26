@@ -13,7 +13,7 @@
 // to a second machine. Keyed by TAB, so "overdue this week" saved on Pending cannot
 // appear on All Tasks and quietly show a shorter list than the heading claims.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Bookmark, Check, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
@@ -43,11 +43,28 @@ export default function SavedViews({ tab, filters, onApply }: {
   filters: ListFilters;
   onApply: (f: ListFilters) => void;
 }) {
-  const [views, setViews] = useState<SavedView[]>([]);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
-
-  useEffect(() => { setViews(read()[tab] || []); }, [tab]);
+  // ADJUSTED DURING RENDER, not synced by an effect. This was
+  //   useEffect(() => { setViews(read()[tab] || []); }, [tab]);
+  // which meant the first render after a tab switch showed the PREVIOUS tab's saved views
+  // and a second render corrected it — a visible flash of the wrong list, and the reason
+  // React's set-state-in-effect rule flags this shape.
+  //
+  // Setting state during render is React's documented answer for "a prop changed and some
+  // state derived from it must reset": React discards the in-progress render and restarts
+  // with the new state before committing anything, so the correct list is what reaches the
+  // screen, in one pass and with no flash. The `tabShown` companion is what makes it run
+  // once per change rather than on every render.
+  //
+  // Still state rather than a plain read, because this component also WRITES it (save and
+  // remove below), and those must not have to re-read localStorage to show their result.
+  const [views, setViews] = useState<SavedView[]>(() => read()[tab] || []);
+  const [tabShown, setTabShown] = useState(tab);
+  if (tab !== tabShown) {
+    setTabShown(tab);
+    setViews(read()[tab] || []);
+  }
 
   const save = () => {
     const clean = name.trim().slice(0, 40);

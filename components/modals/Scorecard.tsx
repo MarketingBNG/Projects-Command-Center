@@ -192,7 +192,23 @@ export default function Scorecard({
     }
   }, [target, days]);
 
-  useEffect(() => { if (show) { setExplaining(null); void load(); } }, [show, load]);
+  // Adjusted during render when `show` flips, not synced by an effect. Radix unmounts the
+  // dialog's CONTENT on close but this component stays mounted holding the state, which is
+  // why a reset was needed at all — and doing it in an effect meant the first render of a
+  // reopened dialog showed the previous session's values. See the longer note in
+  // components/SavedViews.tsx.
+  const [wasShown, setWasShown] = useState(show);
+  if (show !== wasShown) {
+    setWasShown(show);
+    if (show) setExplaining(null);
+  }
+
+  useEffect(() => {
+    if (!show) return;
+    let alive = true;
+    (async () => { if (alive) await load(); })();
+    return () => { alive = false; };
+  }, [show, load]);
 
   const open = flags.filter((e) => e.resolvedAt === null);
   const needsReason = (e: Flag) =>
@@ -338,7 +354,7 @@ export default function Scorecard({
                 <div className="py-2 text-[13px] text-[var(--text3)]">No open flags.</div>
               )}
 
-              <div className="mt-3 border-l-2 border-[var(--text3)] bg-[var(--bg2)] py-1.5 pl-2.5
+              <div className="mt-3 border-l-2 border-[var(--text4)] bg-[var(--bg2)] py-1.5 pl-2.5
                 text-[12px] text-[var(--text3)]">
                 A dash (—) means we could not work that number out yet. It is not a zero.
               </div>

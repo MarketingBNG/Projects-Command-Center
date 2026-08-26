@@ -16,6 +16,7 @@
 import { useEffect, useState } from 'react';
 import { isFullAccess } from '@/lib/roles';
 import type { CurrentUser } from '@/lib/types';
+import { istTodayIso } from '@/lib/zoho-date';
 
 /** Inclusive on both ends, and compared as literal YYYY-MM-DD strings.
  *  Leave is entered as calendar days by a human; converting them to instants would
@@ -24,19 +25,20 @@ function onLeaveToday(row: { from: string; to: string }, todayIso: string): bool
   return !!row.from && !!row.to && row.from <= todayIso && todayIso <= row.to;
 }
 
-/** The IST calendar day, as YYYY-MM-DD — the same day every other view compares
- *  against (see the IST note in lib/format.ts). A US partner must see the same
- *  "on leave today" an IST colleague sees. */
-function istTodayIso(now = Date.now()): string {
-  return new Date(now + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-}
+/** Shared so the not-permitted return below is referentially stable across renders. */
+const EMPTY: Set<string> = new Set();
 
 export function useLeaveEmails(user: CurrentUser): { leaveEmails: Set<string>; canSeeLeave: boolean } {
   const canSeeLeave = isFullAccess(user.role);
   const [leaveEmails, setLeaveEmails] = useState<Set<string>>(() => new Set());
 
+  // The `!canSeeLeave` branch no longer writes state: an empty set for a viewer who may
+  // not see leave is DERIVED from the role, so it is applied at the return below rather
+  // than stored. That removes the synchronous setState from the effect body and also drops
+  // a stale-data window — the old version kept the previous role's emails in state until
+  // the effect ran.
   useEffect(() => {
-    if (!canSeeLeave) { setLeaveEmails(new Set()); return; }
+    if (!canSeeLeave) return;
     let cancelled = false;
     const ac = new AbortController();
     fetch('/api/timelogs/leave', { headers: { Accept: 'application/json' }, signal: ac.signal })
@@ -57,5 +59,7 @@ export function useLeaveEmails(user: CurrentUser): { leaveEmails: Set<string>; c
     return () => { cancelled = true; ac.abort(); };
   }, [canSeeLeave]);
 
-  return { leaveEmails, canSeeLeave };
+  // Derived, not stored: a viewer who may not see leave gets an empty set here rather
+  // than having one written into state by the effect above.
+  return { leaveEmails: canSeeLeave ? leaveEmails : EMPTY, canSeeLeave };
 }

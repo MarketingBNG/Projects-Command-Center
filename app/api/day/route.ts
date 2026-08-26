@@ -15,6 +15,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { applyDayClose, istDayRange, type TimerDb } from '@/lib/timer';
+import { rateLimit } from '@/lib/ratelimit';
 import { notEligible, timesheetCaller } from '@/lib/timesheet-caller';
 
 export const dynamic = 'force-dynamic';
@@ -71,6 +72,9 @@ export async function POST(request: NextRequest) {
   // should not be accumulating a plan or outcomes either.
   const gate = notEligible(caller);
   if (gate) return gate;
+
+  const limited = await rateLimit('timesheet', caller.email);
+  if (limited) return limited;
 
   let body: Record<string, unknown> = {};
   try { body = await request.json(); } catch { return NextResponse.json({ error: 'BAD_JSON' }, { status: 400 }); }

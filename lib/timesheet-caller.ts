@@ -38,6 +38,19 @@ const json = (body: unknown, status: number) =>
 export async function timesheetCaller(): Promise<
   { caller: TimesheetCaller; error: null } | { caller: null; error: NextResponse }
 > {
+  // Session first, store second — see the note in lib/integrity-caller.ts. Reporting an
+  // unconfigured store to a caller who has not proved who they are tells a stranger
+  // something about the deployment, and tells a signed-out user about a component instead
+  // of about their session.
+  const session = await getSession();
+  const email = String(session?.user?.email || '').toLowerCase();
+  if (!email) {
+    return {
+      caller: null,
+      error: json({ error: 'SESSION_EXPIRED', message: 'Sign in again to track time.' }, 401),
+    };
+  }
+
   const db = prisma();
   if (!db) {
     return {
@@ -46,15 +59,6 @@ export async function timesheetCaller(): Promise<
         error: 'NO_DB',
         message: 'The timesheet store is not connected yet — DATABASE_URL is unset or unusable. See /api/health.',
       }, 503),
-    };
-  }
-
-  const session = await getSession();
-  const email = String(session?.user?.email || '').toLowerCase();
-  if (!email) {
-    return {
-      caller: null,
-      error: json({ error: 'SESSION_EXPIRED', message: 'Sign in again to track time.' }, 401),
     };
   }
 

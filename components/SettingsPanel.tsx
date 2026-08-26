@@ -16,7 +16,7 @@ import { signOut } from 'next-auth/react';
 import { cn } from '@/lib/utils';
 import { ActionButton } from '@/components/ui/action';
 import { Avatar } from '@/components/ui/layout';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { avatarProps } from '@/lib/format';
 import { ALL_MEMBERS, getDisplayLabel, isFullAccess } from '@/lib/roles';
 import { loadSettings, saveSetting, TASK_CACHE_VERSION } from '@/lib/client-cache';
@@ -27,10 +27,21 @@ export default function SettingsPanel({
 }: {
   user: CurrentUser; open: boolean; onClose: () => void; onRefresh: () => void;
 }) {
-  const [cfg, setCfg] = useState<Record<string, unknown>>({});
-
-  // localStorage read lives in an effect, never in render.
-  useEffect(() => { if (open) setCfg(loadSettings()); }, [open]);
+  // Re-read on OPEN, adjusted during render. This was
+  //   useEffect(() => { if (open) setCfg(loadSettings()); }, [open]);
+  // so the first render of an opened panel showed the settings as they were when it last
+  // closed — stale toggles, for one frame, on the screen whose entire job is telling you
+  // the current configuration.
+  //
+  // loadSettings() reads localStorage, which is fine here: this panel only ever renders on
+  // the client (AppShell mounts behind a session, so it is never in the server HTML), and
+  // the reader is wrapped against a private window or blocked site data.
+  const [cfg, setCfg] = useState<Record<string, unknown>>(() => (open ? loadSettings() : {}));
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setCfg(loadSettings());
+  }
 
   if (!isFullAccess(user.role)) return null;
 

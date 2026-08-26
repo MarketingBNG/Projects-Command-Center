@@ -46,6 +46,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import { isFullAccess } from '@/lib/roles';
+import { rateLimit } from '@/lib/ratelimit';
 import { appendAudit, sanitiseIP } from '@/lib/audit';
 import { ZOHO_PORTAL_ID, ZOHO_V3_BASE } from '@/lib/cache';
 import { getAccessToken, refreshAndPersist } from '@/lib/zoho';
@@ -83,6 +84,9 @@ export async function PATCH(
   // Full access only, matching the button: DetailPanel and the task rows both gate the
   // urgent flag on isFullAccess. Re-checked here because a UI gate is not a permission —
   // a stale tab or a hand-made request bypasses it entirely.
+  const limited = await rateLimit('zohoWrite', session.user.email);
+  if (limited) return limited;
+
   if (!isFullAccess(session.user.role)) {
     console.log(`[Priority] BLOCKED role=${session.user.role} task=${id}`);
     return NextResponse.json({

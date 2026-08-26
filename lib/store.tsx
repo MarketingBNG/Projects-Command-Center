@@ -37,7 +37,10 @@ export interface AppState {
   // v27.40 swimlane board (read-only). Movement (drag/plan) is a deliberate LATER
   // layer — the spec says ship the board read-only and look at it for a day first.
   boardFilter: string;
-  boardSearch: string;
+  // boardSearch was here. It lived in the store and was read by exactly one component,
+  // and every keystroke in the board's search box dispatched into it -- which produced a
+  // new context value and re-rendered every consumer in the app, AppShell included. It is
+  // local useState in components/views/Board.tsx now; see the note there.
   /** keys "memberName|col" that are expanded past the top 5 */
   boardExpanded: Set<string>;
 }
@@ -56,7 +59,6 @@ export const initialState: AppState = {
   collapsedTeams: new Set(),
   weekViewMode: 'kanban',
   boardFilter: 'focus',
-  boardSearch: '',
   boardExpanded: new Set(),
 };
 
@@ -72,7 +74,6 @@ export type Action =
   | { type: 'toggleTeam'; team: string }
   | { type: 'weekView'; mode: 'kanban' | 'day' }
   | { type: 'boardFilter'; filter: string }
-  | { type: 'boardSearch'; q: string }
   | { type: 'toggleBoardCell'; key: string };
 
 function toggle<T>(set: Set<T>, v: T): Set<T> {
@@ -99,12 +100,44 @@ export function reducer(s: AppState, a: Action): AppState {
     // Changing the filter resets the expanded cells: the "+N more" keys refer to a
     // working set that no longer exists. Same as setBoardFilter at index.html:3795.
     case 'boardFilter':   return { ...s, boardFilter: a.filter, boardExpanded: new Set() };
-    case 'boardSearch':   return { ...s, boardSearch: a.q };
     case 'toggleBoardCell': return { ...s, boardExpanded: toggle(s.boardExpanded, a.key) };
     default:              return s;
   }
 }
 
+// ONE CONTEXT, DELIBERATELY -- and this note exists because the obvious optimisation does
+// not work here, so nobody should spend an afternoon rediscovering that.
+//
+// The tempting change is to split this in two: a stable dispatch context so write-only
+// consumers stop re-rendering, and separate data/UI state contexts so a filter change does
+// not touch the components that read `tasks`. Measured against this component tree, both
+// buy nothing:
+//
+//   * There are NO write-only consumers. All eleven components that call useStore() read
+//     state as well -- EodBanner reads eodDismissed, SortBar reads sort, TabPanels reads
+//     activeTab, and so on. A component re-renders on what it READS, not on what it
+//     dispatches, so a stable dispatch context would have had no callers to help.
+//
+//   * AppShell is a props funnel, which defeats the state split. It reads tasks,
+//     activeTab, boardFilter, selectedTaskId, snapshotBuilt and lastSync, and hands
+//     `tracked` down through TabPanels to every view. So it re-renders on essentially any
+//     dispatch, and its children re-render on new props whatever context they subscribe
+//     to. Splitting the state would move where the subscription lives without changing a
+//     single render.
+//
+// What actually fixed the render cost was removing the dispatches and making each render
+// cheap, not rearranging the plumbing:
+//   1. The 30s poll no longer dispatches at all when the snapshot is unchanged -- the
+//      board sends If-None-Match and a 304 skips setTasks entirely (see loadTasks in
+//      components/AppShell.tsx and lib/http.ts). That removed ~960 whole-tree reconciles
+//      per eight-hour session.
+//   2. boardSearch left the store for local state in Board, so a keystroke no longer
+//      dispatches anything (see the note there).
+//   3. Board's working set, per-owner bucketing and column template are memoised, so the
+//      renders that do still happen no longer redo that work over thousands of tasks.
+//
+// If a genuinely write-only consumer is ever added, splitting dispatch out is the right
+// move for it. It was not worth an unused abstraction today.
 const Ctx = createContext<{ state: AppState; dispatch: React.Dispatch<Action> } | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
