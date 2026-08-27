@@ -201,6 +201,20 @@ function continueSweep(request: NextRequest, chain: number) {
   const next = new URL(request.url);
   next.searchParams.set('sweep', '1');
   next.searchParams.set('chain', String(chain + 1));
+  // ?restart=1 IS A ONE-SHOT AND MUST NOT BE INHERITED. It clears the accumulator and the
+  // cursor, so a hop that carries it forward restarts the sweep from page 1 — and then so
+  // does its own hop, and the sweep can never finish. Measured 27 Aug 2026: a single
+  // ?sweep=1&restart=1 trigger left the cursor pinned at page 17 for eight minutes while
+  // the chain swept the same first pages over and over, spending Zoho's budget to stand
+  // still. warm-index.yml's restart input has always documented itself as applying to the
+  // first call only, on the stated grounds that "the route's own self-continuation does
+  // not carry the flag forward" — which was simply not true of this function, and the one
+  // path nobody exercises is the recovery path, so nothing caught it.
+  next.searchParams.delete('restart');
+  // Same reasoning, no live caller: ?open=1 is a read-side filter and means nothing on a
+  // sweep hop. Deleted rather than trusted not to appear, because both flags reach here
+  // from whatever URL the trigger happened to use.
+  next.searchParams.delete('open');
   after(async () => {
     // NO PAUSE HERE. The spacing is the child's to take — see CHAIN_PAUSE_MS. Every
     // millisecond spent in this block is spent on the invocation that has least left.
