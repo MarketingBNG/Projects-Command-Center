@@ -365,8 +365,18 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     const ac = new AbortController();
     (async () => {
       // runSweep is safe to call while another client holds the lock — it waits.
-      const r = await runSweep(() => {}, ac.signal);
-      if (!ac.signal.aborted && r.ok) await loadTasks();
+      //
+      // handOff:true — one trigger, then let the SERVER finish it. The route continues
+      // itself for a full-access caller, and driving the remaining ~13 minutes of chunks
+      // from here would tie the refresh to this tab staying in front: background timers
+      // are throttled to roughly one a minute, so a partner who opens the board and
+      // switches away leaves the sweep crawling. Measured 27 Aug 2026 — a board opened
+      // 8h stale at 07:48 did not finish refreshing until 10:02.
+      const r = await runSweep(() => {}, ac.signal, true);
+      // Only read the index when the sweep actually COMPLETED here. On a hand-off it is
+      // still being built, and the 30s poll above is what notices the new snapshot —
+      // loading now would just re-fetch the same stale copy and cost a full reconcile.
+      if (!ac.signal.aborted && r.ok && !r.handedOff) await loadTasks();
     })();
     return () => ac.abort();
   }, [state.snapshotBuilt, user.role, loadTasks]);

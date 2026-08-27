@@ -118,8 +118,11 @@ const LOCK_TTL = 120;
 //
 // FOUR GUARDS, because a route that calls itself is a route that can loop forever
 // against Zoho's ~100-request/2-minute budget:
-//   1. keyed callers only. A browser-driven sweep keeps polling as it always did — a
-//      page load must not be able to spawn a background chain.
+//   1. privileged callers only — the scheduled job, or a full-access session, which is
+//      the same set the sweep gate itself admits. A member's page load cannot reach here
+//      at all, so it cannot spawn a background chain. See the note at the `canChain`
+//      line for why a partner's self-heal was let in on 27 Aug 2026 and what stops it
+//      being a page load.
 //   2. a chain counter in the query string, hard-capped. Fourteen chunks is a normal
 //      sweep; MAX_CHAIN is double that and then it stops, whatever it thinks it needs.
 //   3. never chain after a failure or a zero-progress chunk. A stalled sweep that
@@ -441,8 +444,34 @@ export async function GET(request: NextRequest) {
 
   // Guards 1-3. `chain` is absent on the trigger call, so the first chunk starts the
   // chain at 1 and each hop increments it.
+  //
+  // A PARTNER'S SWEEP CHAINS TOO, from 27 Aug 2026, and guard 1 above says the opposite
+  // for a reason worth reading before widening it back.
+  //
+  // The reason it was keyed-only: "a page load must not be able to spawn a background
+  // chain". That is still right about a page LOAD, and it is no longer what this is. The
+  // only browser-driven sweep that reaches here is the self-heal in AppShell, which
+  // already requires a full-access role, fires once per stale snapshot, and exists
+  // precisely because the board is behind and nobody else is fixing it.
+  //
+  // What it buys is the tab. runSweep drove all ~14 chunks from the browser with 20s
+  // pauses — about 13 minutes during which the tab has to stay in the FOREGROUND, because
+  // a background tab's timers are throttled to roughly one a minute. Measured 27 Aug 2026:
+  // a partner opened an 8h-stale board at 07:48, the self-heal started, and the cursor
+  // then sat on page 77 for over seven minutes with no lock held at all — the sweep did
+  // not finish until 10:02, two and a quarter hours later, because the driving tab was not
+  // in front. Handing the sequence to the server removes the tab from the critical path
+  // entirely: one trigger, and the chain finishes it in ~13 minutes whatever the browser
+  // does next.
+  //
+  // The other three guards are unchanged and are what keep this bounded: the sweep gate
+  // above admits only full-access roles or the scheduled job, the lock admits one sweep at
+  // a time, a stalled or failed chunk never chains, and MAX_CHAIN stops it regardless.
+  // continueSweep authenticates each hop with CRON_SECRET, so the chain runs keyed from
+  // the first hop on and needs no session behind it.
   const chain = Number(url.searchParams.get('chain') || '0');
-  const chaining = keyed && !stalled && !fetchError && chain < MAX_CHAIN;
+  const canChain = keyed || isFullAccess(viewer?.role ?? null);
+  const chaining = canChain && !stalled && !fetchError && chain < MAX_CHAIN;
   if (chaining) continueSweep(request, chain);
 
   return NextResponse.json({

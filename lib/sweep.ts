@@ -44,15 +44,38 @@ export interface SweepResult {
   ok: boolean;
   /** Set when the sweep could not finish; already human-readable. */
   error?: string;
+  /**
+   * True when the SERVER took the sequence over and this client stopped driving.
+   *
+   * ok is true in that case and the index is NOT ready yet — the caller should stop
+   * waiting on the sweep and let its normal poll notice the new snapshot, rather than
+   * treating the return as "done" and reading the index immediately.
+   */
+  handedOff?: boolean;
 }
 
 /**
  * Runs the sweep to completion, reporting progress as it goes.
  * Safe to call when a sweep is already running — it will wait for the other one.
+ *
+ * `handOff` STOPS DRIVING THE MOMENT THE SERVER SAYS IT WILL. The route continues itself
+ * for privileged callers (see continueSweep in app/api/roster-tasks/route.ts), so once it
+ * answers chaining:true there is nothing left for this client to do — and staying to
+ * drive is actively worse than leaving, because the ~13 minutes of chunk pauses below need
+ * the tab in the FOREGROUND: a background tab's timers are throttled to roughly one a
+ * minute, which is how an 8h-stale board took two and a quarter hours to refresh on
+ * 27 Aug 2026.
+ *
+ * It is opt-in rather than the default because the two callers want opposite things. The
+ * self-heal has a usable board on screen and only needs the refresh to HAPPEN, so handing
+ * off is strictly better. The missing-index path has nothing to show and a person watching
+ * IndexBuilding, so it keeps driving and keeps reporting progress — the chain would finish
+ * it either way, but a progress bar that stops moving reads as broken.
  */
 export async function runSweep(
   onProgress: (p: SweepProgress) => void,
   signal?: AbortSignal,
+  handOff = false,
 ): Promise<SweepResult> {
   let found = 0;
   let lockWaits = 0;
@@ -102,6 +125,16 @@ export async function runSweep(
     // failure, which is the bug the server-side stall reporting was added to catch.
     if (d.stalled) {
       return { ok: false, error: d.message || 'The index build stopped making progress.' };
+    }
+
+    // HANDED OVER. Checked before the pause below, which is the whole point: the pause is
+    // what needs a foreground tab, and there is no longer any reason to sit through it.
+    if (handOff && d.chaining) {
+      onProgress({
+        chunk, found: d.rosterTasksSoFar ?? found, waiting: false,
+        message: 'The server is finishing the refresh.',
+      });
+      return { ok: true, handedOff: true };
     }
 
     found = d.rosterTasksSoFar ?? found;
