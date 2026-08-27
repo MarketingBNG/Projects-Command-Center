@@ -8,7 +8,7 @@ name: Warm task index
 # once-a-day Vercel cron cannot do. GitHub Actions has no per-step cap, so one job can
 # drive the whole sequence.
 #
-# Every 30 minutes, NOT twice a day. The index lives 48h (DATA_TTL), so twice daily was
+# Several times an hour, NOT twice a day. The index lives 48h (DATA_TTL), so twice daily was
 # enough to stop it expiring — but expiry was never the real problem. The board is only
 # ever as fresh as the last completed sweep, so a 12-hour cadence meant a task closed at
 # 09:00 still showed as open at 18:00. Zoho's portal task endpoint accepts no "modified
@@ -32,12 +32,18 @@ name: Warm task index
 # pages, 6,801 tasks. A run is now ~1 minute instead of ~13, so the 30-minute cadence
 # costs roughly 1,440 minutes a month and fits inside the free allowance.
 #
-# The polling loop below is KEPT as the fallback. If the platform ever drops the
-# self-call — the response has already been sent, so nothing else would notice — the
-# route answers chaining:false and this job drives the sweep the old way. Slower and
-# dearer, but never broken.
+# The polling loop below is KEPT, and it is no longer only a fallback. It runs when the
+# platform drops the self-call — the response has already been sent, so nothing else
+# would notice, and the route answers chaining:false — and, from 27 Aug 2026, whenever
+# the last COMPLETED sweep has fallen behind STALE_LIMIT_MIN however healthy the chain
+# looks. Detecting that and exiting is what left the board eight hours stale overnight;
+# see the note on `behind` below. Slower and dearer, but only when it is needed.
 #
-# Worst-case staleness is ~45 min (30-min cadence plus the ~13 min a sweep takes).
+# Worst-case staleness is ~35 min while the schedule is delivering (20-min effective
+# cadence plus the ~13 min a sweep takes) — but the schedule is best-effort and has been
+# measured dropping every slot for eight hours, so the real ceiling is set by whichever
+# recovers first: the next delivered run driving the sweep itself, or a partner opening
+# the board (BOARD_REFRESH_TRIGGER_MS in lib/freshness.ts).
 # True real-time needs Zoho webhooks pushing single-task updates; not built yet.
 #
 # Authentication is the CRON_SECRET shared key — see isKeyedCaller() in the route.
@@ -127,89 +133,121 @@ jobs:
             exit 0
           fi
 
-          # THE CHECK THAT WAS MISSING. Exiting on chaining:true trusts the route's
-          # INTENTION to continue, which is not evidence that it ever did. From 26 Aug
-          # 2026 the chain was dying on its first hop and every run here was still
-          # green: the sweep crawled one chunk per cron, a 158-page refresh took two
-          # hours instead of thirteen minutes, and the board sat two hours stale with
-          # nothing red anywhere. /api/health does not catch it either — it watches
-          # last_data_ok (any successful Zoho call), not the snapshot's build time.
+          # HOW BEHIND IS THE BOARD, and — from 27 Aug 2026 — what to DO about it.
           #
-          # snapshotAgeMin is the age of the last COMPLETED sweep, so it costs no extra
-          # runner minutes to check — the trigger call already returns it. Mid-sweep age
-          # is normal; age past one board-fresh window means the chain is not landing.
-          # 50 minutes is BOARD_FRESH_MS in lib/freshness.ts, so this goes red as the pill
-          # leaves green rather than after partners see the stale banner at 120. It moved down
+          # snapshotAgeMin is the age of the last COMPLETED sweep, and the trigger call
+          # already returns it, so reading it costs no runner minutes. Mid-sweep age is
+          # normal; age past one board-fresh window means full sweeps are not landing.
+          #
+          # THIS USED TO ONLY GO RED. It detected the condition perfectly and then exited
+          # without lifting a finger, on the reasoning that the route continues itself and a
+          # runner that waits is a runner being billed to do nothing. Both halves are true
+          # and the conclusion was still wrong, because it left NOTHING able to rescue a
+          # sweep that has fallen behind. Measured on 27 Aug 2026: the last completed sweep
+          # was 23:33 UTC, GitHub then delivered no scheduled run at all for eight hours
+          # (23:31 -> 07:46, every one of ~12 slots dropped), and the first partner at the
+          # board next morning met a banner reading "8h ago". Every run in the window before
+          # that had seen the problem, said so in red, and walked away.
+          #
+          # So a stale snapshot now means DRIVE IT, not merely report it. The runner pays
+          # for a full sweep — about 13 minutes — only when the board is actually behind,
+          # which is self-limiting: recovery working is what keeps it from being needed.
+          #
+          # 50 minutes is BOARD_FRESH_MS in lib/freshness.ts, so this trips as the pill
+          # leaves green rather than after partners see the stale banner at 120. It moves
           # with the cadence — a check pinned to a number the app no longer uses is a check
           # that agrees with nothing.
           STALE_LIMIT_MIN=50
 
-          age=$(printf '%s' "$first" | jq -r '.snapshotAgeMin // "null"')
-          check_age() {
+          # Is the snapshot behind? 0 = fine (or unknowable), 1 = behind, and say which.
+          behind() {
+            local age="${1:-null}"
             if [ "$age" = "null" ]; then
-              echo "::warning::no completed sweep on record yet (snapshotAgeMin absent) — cannot judge whether the chain is landing."
+              echo "::warning::no completed sweep on record yet (snapshotAgeMin absent) — cannot judge whether sweeps are landing."
+              return 0
             elif [ "$age" -gt "$STALE_LIMIT_MIN" ]; then
-              echo "::error::the last COMPLETED sweep is ${age}m old (limit ${STALE_LIMIT_MIN}m). A sweep is in progress, so triggering works — the self-continuation is not finishing it, and the board is being refreshed one chunk per cron. Check the [RosterSweep] chain lines in the Vercel logs."
+              echo "The last completed sweep is ${age}m old (limit ${STALE_LIMIT_MIN}m)."
               return 1
-            else
-              echo "Last completed sweep: ${age}m old."
             fi
+            echo "Last completed sweep: ${age}m old."
+            return 0
           }
 
+          age_of() { printf '%s' "$1" | jq -r '.snapshotAgeMin // "null"'; }
+
+          # DRIVE THE SWEEP TO COMPLETION. The old fallback loop, now reached on two paths:
+          # a route that is not self-continuing (chaining:false) and a snapshot that has
+          # fallen behind whatever is or is not chaining.
+          #
+          # A chunk is bounded by a 40s time budget rather than a page count, so on Vercel it
+          # covers ~12 of the 158 pages: a full sweep is ~14 calls. 20 calls at ~65s each is
+          # ~21 minutes, which fits inside this job's timeout-minutes: 25. Thirty did not —
+          # a loop that actually ran to its old limit would have been killed by the timeout
+          # and gone red for running exactly as designed.
+          drive_sweep() {
+            for i in $(seq 1 20); do
+              body=$(curl -sS --max-time 120 \
+                -H "Authorization: Bearer $CRON_SECRET" \
+                "$APP_URL/api/roster-tasks?sweep=1") || {
+                  echo "::warning::request $i failed; retrying"; sleep 20; continue; }
+
+              if [ "$(printf '%s' "$body" | jq -r '.ready // false')" = "true" ]; then
+                printf '%s' "$body" | jq -c '.counts'
+                echo "Index built after $i call(s)."
+                return 0
+              fi
+
+              # FRESH AGAIN, BY SOMEONE ELSE'S HAND. The chain, or a partner's browser, may
+              # finish the sweep between two of our calls — and once it does, ?sweep=1 starts
+              # a BRAND NEW sweep from page 1 rather than reporting the completed one, so
+              # waiting for ready:true from our own calls would drive a second full sweep
+              # through Zoho's budget for nothing and still never see it. The snapshot's age
+              # is the honest completion test because it does not care who did the work.
+              age=$(age_of "$body")
+              if [ "$age" != "null" ] && [ "$age" -le "$STALE_LIMIT_MIN" ]; then
+                echo "Snapshot is ${age}m old — a full sweep landed. Done."
+                return 0
+              fi
+
+              # locked means something else holds the sweep. In recovery we WAIT for it
+              # rather than standing down: standing down is what left the board eight hours
+              # stale, and the age check above is what gets us out the moment it finishes.
+              if [ "$(printf '%s' "$body" | jq -r '.locked // false')" = "true" ]; then
+                echo "call $i: another sweep holds the lock; waiting for it."
+                sleep 20
+                continue
+              fi
+
+              echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
+              sleep 20
+            done
+
+            # Never return 0 here. A sweep that did not finish must fail the run, or a
+            # silently-stalled index looks identical to a healthy one.
+            echo "::error::Sweep did not reach a completed snapshot within 20 calls. Check the [RosterSweep] chain lines in the Vercel logs."
+            return 1
+          }
+
+          age=$(age_of "$first")
+
           if [ "$(printf '%s' "$first" | jq -r '.chaining // false')" = "true" ]; then
-            echo "Chunk done at page $(printf '%s' "$first" | jq -r '.nextPage // "?"'); the route is continuing itself. Exiting."
-            if check_age; then exit 0; else exit 1; fi
+            echo "Chunk done at page $(printf '%s' "$first" | jq -r '.nextPage // "?"'); the route is continuing itself."
+            if behind "$age"; then exit 0; fi
+            echo "::warning::the chain is running but full sweeps are not landing — driving it from here."
+            if drive_sweep; then exit 0; else exit 1; fi
           fi
 
-          # locked:true means a sweep started by an earlier trigger — or by a browser —
-          # is still running, and IT is the one carrying the chain. Waiting for it would
-          # put the runner back to sitting for 13 minutes, which is what this change
-          # exists to stop. The concurrency group already keeps two runs from overlapping;
-          # this keeps one run from shadowing a sweep that is already in hand.
+          # locked:true means a sweep started by an earlier trigger — or by a browser — is
+          # already running, and IT is the one carrying the chain. If the board is keeping up
+          # we stand down: waiting would put the runner back to being billed for 13 minutes
+          # of nothing, and the concurrency group already stops two runs overlapping. If it
+          # is NOT keeping up, standing down is the failure, so we wait it out instead.
           if [ "$(printf '%s' "$first" | jq -r '.locked // false')" = "true" ]; then
-            echo "Another sweep already holds the lock; it is driving itself. Exiting."
-            # Same check, same reason: standing down for a sweep that never finishes is
-            # the failure, and this branch is where we would otherwise never notice.
-            if check_age; then exit 0; else exit 1; fi
+            echo "Another sweep already holds the lock; it is driving itself."
+            if behind "$age"; then exit 0; fi
+            echo "::warning::a sweep holds the lock but full sweeps are not landing — waiting it out from here."
+            if drive_sweep; then exit 0; else exit 1; fi
           fi
 
           echo "::warning::the route is not self-continuing (chaining:false) — driving the sweep from here instead."
-
-          # FALLBACK ONLY. A chunk is bounded by a 40s time budget, not a page count, so
-          # on Vercel it covers ~12 of the 158 pages: a full sweep is ~14 calls.
-          for i in $(seq 1 30); do
-            body=$(curl -sS --max-time 120 \
-              -H "Authorization: Bearer $CRON_SECRET" \
-              "$APP_URL/api/roster-tasks?sweep=1") || {
-                echo "::warning::request $i failed; retrying"; sleep 20; continue; }
-
-            ready=$(printf '%s' "$body" | jq -r '.ready // false')
-            locked=$(printf '%s' "$body" | jq -r '.locked // false')
-
-            if [ "$ready" = "true" ]; then
-              printf '%s' "$body" | jq -c '.counts'
-              echo "Index built after $i call(s)."
-              exit 0
-            fi
-
-            # locked means SOMETHING ELSE is sweeping — and since the route began
-            # continuing itself, that something is almost always a self-chained chunk
-            # that needs no help. Waiting here is how run 32889856389 failed: the
-            # trigger hit a deployment that predated the chaining code, this loop took
-            # over, Vercel finished deploying mid-run, and the two drivers then fought
-            # over the lock until the loop exhausted its 30 calls — while the sweep it
-            # was waiting on advanced from page 35 to 66 perfectly well. A red run for a
-            # sweep that was working is worse than no check at all.
-            if [ "$locked" = "true" ]; then
-              echo "call $i: another sweep holds the lock and is driving itself. Exiting."
-              exit 0
-            fi
-
-            echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
-            sleep 20
-          done
-
-          # Never exit 0 here. A sweep that did not finish must fail the run, or a
-          # silently-stalled index looks identical to a healthy one.
-          echo "::error::Sweep did not reach ready:true within 30 calls."
-          exit 1
+          if drive_sweep; then exit 0; else exit 1; fi
