@@ -95,6 +95,21 @@ export async function runSweep(
 ): Promise<SweepResult> {
   let found = 0;
   let lockWaits = 0;
+  /**
+   * The lowest snapshot age any response has reported, and the ONLY reliable way this
+   * client can tell that a full sweep landed.
+   *
+   * ready:true only comes back to whoever runs the FINAL chunk, and under supervision that
+   * is usually the server's chain rather than us. Once it completes, ?sweep=1 does not
+   * report the finished snapshot — it starts a brand new sweep from page 1. So a loop that
+   * waits for its own ready:true never sees one and sweeps for ever: observed against
+   * production on 27 Aug 2026, page 153, then page 17, then round again.
+   *
+   * A snapshot's age only ever GROWS while a sweep runs, so an age that drops is a new
+   * snapshot and nothing else. It does not matter who built it, which is exactly the
+   * property needed here. warm-index.yml's recovery drive tests the same fact the same way.
+   */
+  let minAge = Infinity;
 
   for (let chunk = 1; chunk <= MAX_CHUNKS; chunk++) {
     if (signal?.aborted) return { ok: false, error: 'Cancelled.' };
@@ -111,6 +126,18 @@ export async function runSweep(
     if (r.status === 202) {
       const d = await r.json().catch(() => ({}));
       found = d?.progress?.found ?? found;
+      // The same fresh-snapshot test as below, applied on the branch where we are WAITING.
+      // This response carries snapshotAgeMin too, and noticing here is what avoids the
+      // stray sweep: spot it now and we simply stop, spot it on the next 200 and we have
+      // already started a new sweep from page 1 to find out.
+      const waitAge: number | null = typeof d?.snapshotAgeMin === 'number' ? d.snapshotAgeMin : null;
+      if (waitAge !== null) {
+        if (waitAge < minAge - 1) {
+          onProgress({ chunk, found, waiting: false, message: 'Index ready.' });
+          return { ok: true };
+        }
+        minAge = Math.min(minAge, waitAge);
+      }
       if (++lockWaits > MAX_LOCK_WAITS) {
         return {
           ok: false,
@@ -134,6 +161,18 @@ export async function runSweep(
     if (d.ready || d.complete) {
       onProgress({ chunk, found: d.counts?.tasks ?? found, waiting: false, message: 'Index ready.' });
       return { ok: true };
+    }
+
+    // SOMEONE ELSE FINISHED IT. See minAge — an age that falls is a fresh snapshot, and
+    // continuing would only start sweeping again from page 1. Checked before everything
+    // below so neither a lock wait nor a chunk can be spent on a sweep that is already done.
+    const age: number | null = typeof d.snapshotAgeMin === 'number' ? d.snapshotAgeMin : null;
+    if (age !== null) {
+      if (age < minAge - 1) {
+        onProgress({ chunk, found, waiting: false, message: 'Index ready.' });
+        return { ok: true };
+      }
+      minAge = Math.min(minAge, age);
     }
 
     // A chunk that scanned nothing did not advance the cursor. Say so and stop rather
