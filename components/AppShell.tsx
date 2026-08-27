@@ -366,17 +366,15 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     (async () => {
       // runSweep is safe to call while another client holds the lock — it waits.
       //
-      // handOff:true — one trigger, then let the SERVER finish it. The route continues
-      // itself for a full-access caller, and driving the remaining ~13 minutes of chunks
-      // from here would tie the refresh to this tab staying in front: background timers
-      // are throttled to roughly one a minute, so a partner who opens the board and
-      // switches away leaves the sweep crawling. Measured 27 Aug 2026 — a board opened
-      // 8h stale at 07:48 did not finish refreshing until 10:02.
+      // handOff:true — SUPERVISE the server's chain rather than driving the sweep from
+      // here. Driving ties the refresh to this tab staying in front, because the chunk
+      // pauses are 20s and a hidden tab's timers are throttled to roughly one a minute:
+      // that is how a board opened 8h stale at 07:48 on 27 Aug 2026 did not finish
+      // refreshing until 10:02. Supervising checks in once a minute instead, which behaves
+      // the same whether or not anyone is looking, and picks the sweep up itself on the
+      // roughly one hop in five that the chain loses. See lib/sweep.ts.
       const r = await runSweep(() => {}, ac.signal, true);
-      // Only read the index when the sweep actually COMPLETED here. On a hand-off it is
-      // still being built, and the 30s poll above is what notices the new snapshot —
-      // loading now would just re-fetch the same stale copy and cost a full reconcile.
-      if (!ac.signal.aborted && r.ok && !r.handedOff) await loadTasks();
+      if (!ac.signal.aborted && r.ok) await loadTasks();
     })();
     return () => ac.abort();
   }, [state.snapshotBuilt, user.role, loadTasks]);
