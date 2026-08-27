@@ -52,6 +52,17 @@ const ACC_KEY = 'roster_sweep:acc:v3';
 const BUILT_KEY = ROSTER_BUILT_KEY;
 const CUR_KEY = 'roster_sweep:cursor:v3';
 const LOCK_KEY = 'roster_sweep:lock';
+/**
+ * The hop receipt. A chained chunk stamps its own chain number here the moment it has the
+ * lock and is about to do work, and the invocation that dispatched it waits to see that
+ * stamp before it lets go. See continueSweep for why a fetch alone is not evidence.
+ *
+ * Short TTL: it is a handshake, not state. Nothing reads it after the hop is confirmed,
+ * and a stale value must never be able to confirm a later hop — which is also why the
+ * value is the chain NUMBER and not a flag.
+ */
+const HOP_KEY = 'roster_sweep:hop';
+const HOP_TTL = 120;
 // A CEILING, not a target. What actually ends a chunk is the time budget below.
 //
 // 25 pages was tuned on localhost, where a request may run as long as it likes. On
@@ -182,18 +193,46 @@ const CHAIN_PAUSE_MS = 2_000;
 // hours stale while every check was green (runs 32928015399 stopped at page 20 and
 // 32930902432 at page 72, 46 minutes apart).
 //
-// We only need the request to LEAVE this machine — the next chunk is a separate
-// invocation and runs to completion on its own. So race the fetch against a short
-// dispatch window and let go. The fetch is deliberately NOT aborted: cancelling it
-// would be the one thing that could take the hop down with us.
+// WAITING ON A TIMER WAS THE WHOLE PROBLEM, and two attempts at tuning it missed why.
 //
-// The window went 3s -> 8s on 27 Aug 2026, and only because there is now room for it:
-// the 5s pause that used to sit in front of it moved to the child (see CHAIN_PAUSE_MS)
-// and the chunk budget came down to 32s. Racing a timer says nothing about whether the
-// request was actually sent, so the honest lever is to give it longer to be sent — what
-// made the old one unreliable was not the 3s, it was having only 12s of invocation left
-// to spend on the whole dispatch.
-const HOP_DISPATCH_MS = 8_000;
+// The next chunk takes ~35s to answer, and this invocation cannot wait that long, so the
+// hop was raced against a short window — 3s, then 8s — and then let go. But a timer
+// expiring tells you nothing about whether the request arrived. The moment after() returns,
+// the platform is free to freeze this instance, and an in-flight request that the receiving
+// invocation has not accepted yet dies with it. A cold start on the other side is enough.
+//
+// Measured against production on 27 Aug 2026, after the budget and pause changes in
+// 7d364f7: hops landed 27 -> 37 -> 46 -> 53 -> 60 and then stopped dead, no lock held,
+// nothing driving, for seven minutes. Before that change: 69 -> 77 -> 102 -> 116 -> 128,
+// stop. And 61, stop. Four or five hops, then silence — not a budget cliff, which would
+// fail at the same place every time, but a delivery that is not guaranteed and eventually
+// is not delivered.
+//
+// SO THE CHILD SIGNS FOR IT. A chained chunk stamps its chain number into HOP_KEY as soon
+// as it holds the lock, and this invocation polls for that stamp rather than watching a
+// clock. A receipt is proof the hop is running on another invocation, which is the only
+// fact that makes it safe to let go; when it does not appear, the hop is genuinely lost
+// and worth sending again, which a timer could never tell us.
+//
+// The fetch is still not awaited to completion — it cannot be, it is 35s away — and still
+// not aborted, since cancelling it is the one thing that could take the hop down with us.
+/**
+ * How long to wait for the receipt before treating a hop as lost.
+ *
+ * 7s, twice, fits the ~19s this invocation has left after a 32s chunk and its writes. The
+ * child signs before it does any work, so this only has to cover the network plus a cold
+ * start, and 7s covers both several times over.
+ */
+const HOP_RECEIPT_MS = 7_000;
+/** Gap between receipt polls. ~18 Redis reads at 50ms each, which is nothing. */
+const HOP_POLL_MS = 500;
+/**
+ * Sends, and one resend. Two is the useful number: a lost hop is a dropped connection
+ * rather than a broken deployment, so the second almost always lands — and a third would
+ * spend this invocation's last seconds on the case where something is actually wrong, when
+ * the scheduled run and its recovery drive are already the answer to that.
+ */
+const HOP_ATTEMPTS = 2;
 
 function continueSweep(request: NextRequest, chain: number) {
   const secret = (process.env.CRON_SECRET || '').trim();
@@ -215,23 +254,36 @@ function continueSweep(request: NextRequest, chain: number) {
   // sweep hop. Deleted rather than trusted not to appear, because both flags reach here
   // from whatever URL the trigger happened to use.
   next.searchParams.delete('open');
+  const want = String(chain + 1);
   after(async () => {
     // NO PAUSE HERE. The spacing is the child's to take — see CHAIN_PAUSE_MS. Every
     // millisecond spent in this block is spent on the invocation that has least left.
-    const hop = fetch(next.toString(), {
-      headers: { Authorization: `Bearer ${secret}` },
-      cache: 'no-store',
-    }).then(
-      (r) => console.log(`[RosterSweep] chain ${chain + 1} -> HTTP ${r.status}`),
-      // Swallowed deliberately. The chain is an optimisation; the next cron trigger
-      // still advances the sweep. A throw here would only fail a response that has
-      // already been sent.
-      (e) => console.log(`[RosterSweep] chain ${chain + 1} failed: ${(e as Error).message}`),
-    );
-    // Whichever comes first. A hop that replies fast is logged; one that takes as long
-    // as a chunk is left running while we return, which is the point.
-    await Promise.race([hop, new Promise((r) => setTimeout(r, HOP_DISPATCH_MS))]);
-    console.log(`[RosterSweep] chain ${chain + 1} dispatched`);
+    for (let attempt = 1; attempt <= HOP_ATTEMPTS; attempt++) {
+      // Not awaited: the reply is a whole chunk away. Errors are swallowed because the
+      // receipt below is what decides the outcome, and a throw here would only fail a
+      // response that has already been sent.
+      fetch(next.toString(), {
+        headers: { Authorization: `Bearer ${secret}` },
+        cache: 'no-store',
+      }).then(
+        (r) => console.log(`[RosterSweep] chain ${want} -> HTTP ${r.status}`),
+        (e) => console.log(`[RosterSweep] chain ${want} fetch failed: ${(e as Error).message}`),
+      );
+
+      const deadline = Date.now() + HOP_RECEIPT_MS;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, HOP_POLL_MS));
+        if ((await kvGet(HOP_KEY)) === want) {
+          console.log(`[RosterSweep] chain ${want} CONFIRMED on attempt ${attempt}`);
+          return;
+        }
+      }
+      console.log(`[RosterSweep] chain ${want} no receipt after ${HOP_RECEIPT_MS}ms (attempt ${attempt})`);
+    }
+    // Said plainly, because this is the line that explains a stalled sweep. The board is
+    // not stuck: warm-index.yml's recovery drive picks it up on the next scheduled run,
+    // and a partner opening the board triggers one too.
+    console.log(`[RosterSweep] chain ${want} LOST after ${HOP_ATTEMPTS} attempts — leaving it to the scheduled recovery`);
   });
 }
 
@@ -324,6 +376,20 @@ export async function GET(request: NextRequest) {
     }, { status: 503 });
   }
 
+  // SIGN FOR THE HOP, FIRST THING. A chained chunk stamps its own chain number so the
+  // invocation that dispatched it can stop waiting — see HOP_RECEIPT_MS for the hops that
+  // were lost while that invocation watched a clock instead.
+  //
+  // BEFORE THE LOCK, and before the token and the accumulator read, because what the
+  // dispatcher needs to know is that the request was DELIVERED to another invocation, and
+  // that is true here. Waiting until the chunk was under way would have meant signing after
+  // a cold start plus a multi-megabyte accumulator read — several seconds on a late chunk,
+  // spent out of the few the dispatcher has left, which is the same mistake in a new place.
+  // If the lock then turns out to be held, something else is sweeping and the chain has
+  // nothing to add; the receipt is about delivery, not about who does the work.
+  const hopChain = Number(url.searchParams.get('chain') || '0');
+  if (hopChain > 0) await kvPut(HOP_KEY, String(hopChain), HOP_TTL);
+
   // Only one sweep at a time. The sweep is now started by whichever browser notices
   // the index is missing, so a morning where three people sign in together would
   // otherwise fire three concurrent sweeps into a 100-request/2-minute budget.
@@ -398,7 +464,7 @@ export async function GET(request: NextRequest) {
   // whole 60s ahead of it and the parent that dispatched us had ~12s behind it — see
   // CHAIN_PAUSE_MS for the hops this cost when the parent paid for it instead. `chain`
   // is 0 on a trigger call, which needs no spacing because nothing preceded it.
-  if (Number(url.searchParams.get('chain') || '0') > 0) {
+  if (hopChain > 0) {
     await new Promise((r) => setTimeout(r, CHAIN_PAUSE_MS));
   }
 
@@ -534,7 +600,7 @@ export async function GET(request: NextRequest) {
   // a time, a stalled or failed chunk never chains, and MAX_CHAIN stops it regardless.
   // continueSweep authenticates each hop with CRON_SECRET, so the chain runs keyed from
   // the first hop on and needs no session behind it.
-  const chain = Number(url.searchParams.get('chain') || '0');
+  const chain = hopChain;
   const canChain = keyed || isFullAccess(viewer?.role ?? null);
   const chaining = canChain && !stalled && !fetchError && chain < MAX_CHAIN;
   if (chaining) continueSweep(request, chain);
