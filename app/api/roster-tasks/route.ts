@@ -75,8 +75,22 @@ const PAGES_PER_CHUNK = 25;
  * This adapts where a page count cannot: Zoho's per-page latency varies by an order of
  * magnitude, so any fixed page count is either wasteful on a fast day or fatal on a
  * slow one.
+ *
+ * DOWN FROM 40s ON 27 AUG 2026, to buy the chain its headroom back. The old figure left
+ * ~12s of the 60s for everything after the loop, and everything after the loop is what
+ * dispatches the next chunk. It was enough early in a sweep and not enough late in one:
+ * the accumulator is written to Upstash on every chunk and it GROWS, from a few hundred
+ * kB at page 20 to several MB by page 130, so the later the chunk the longer the write
+ * and the less of the invocation is left. Measured live that day, hops landed cleanly
+ * from page 69 to 128 and then stopped dead twice — at page 61 and at page 128 — with no
+ * lock held and nothing driving. A chain that survives the easy half of every sweep and
+ * dies in the hard half is the shape this number produces.
+ *
+ * 32s leaves ~28s for the overshoot of the last page, the three Redis writes and the hop.
+ * It costs ~3 more chunks per sweep, which the chain pays for in seconds and which the
+ * runner does not pay for at all.
  */
-const CHUNK_BUDGET_MS = 40_000;
+const CHUNK_BUDGET_MS = 32_000;
 
 // 48h, not 24h. The sweep is driven by whichever browser finds the index missing, so
 // the TTL has to be long enough that it never expires in the middle of a working day
@@ -133,8 +147,27 @@ const LOCK_TTL = 120;
 // warm-index.yml keeps its loop. If the chain works the runner's first call already
 // finds ready:true and exits in a second; if the platform drops the self-call, the loop
 // finishes the sweep exactly as it does today. This cannot be worse than the status quo.
-const MAX_CHAIN = 30;
-const CHAIN_PAUSE_MS = 5_000;
+const MAX_CHAIN = 40;
+/**
+ * Pacing between chunks — SPENT BY THE CHILD, NOT THE PARENT.
+ *
+ * This used to be a sleep inside the parent's after() block, immediately before the hop
+ * was dispatched, and that is the single change that mattered on 27 Aug 2026. A chunk
+ * that has already spent its budget plus its Redis writes has ~12s of the invocation
+ * left; sleeping 5 of those before even starting the hop meant the platform was killing
+ * the invocation, and the hop with it, whenever the writes ran long — which is exactly
+ * what happens late in a sweep, when the accumulator is megabytes. The pause was being
+ * charged to the one invocation that could least afford it.
+ *
+ * A pause is still wanted, so the CHILD takes it: it sleeps before its first Zoho fetch,
+ * against a full 60s budget and before its own chunk clock starts. Same spacing between
+ * Zoho calls, paid by the party with the room for it.
+ *
+ * 2s, not 5. Zoho allows ~100 requests per 2 minutes; a 32s chunk is ~12 pages, so
+ * back-to-back chunks run ~40 requests per 2 minutes with this pause. The margin was
+ * never the reason for the number.
+ */
+const CHAIN_PAUSE_MS = 2_000;
 
 // DISPATCH, DO NOT WAIT (26 Aug 2026). The hop used to `await` the next chunk's full
 // response, and the next chunk takes as long as this one did. By the time a hop is
@@ -153,7 +186,14 @@ const CHAIN_PAUSE_MS = 5_000;
 // invocation and runs to completion on its own. So race the fetch against a short
 // dispatch window and let go. The fetch is deliberately NOT aborted: cancelling it
 // would be the one thing that could take the hop down with us.
-const HOP_DISPATCH_MS = 3_000;
+//
+// The window went 3s -> 8s on 27 Aug 2026, and only because there is now room for it:
+// the 5s pause that used to sit in front of it moved to the child (see CHAIN_PAUSE_MS)
+// and the chunk budget came down to 32s. Racing a timer says nothing about whether the
+// request was actually sent, so the honest lever is to give it longer to be sent — what
+// made the old one unreliable was not the 3s, it was having only 12s of invocation left
+// to spend on the whole dispatch.
+const HOP_DISPATCH_MS = 8_000;
 
 function continueSweep(request: NextRequest, chain: number) {
   const secret = (process.env.CRON_SECRET || '').trim();
@@ -162,7 +202,8 @@ function continueSweep(request: NextRequest, chain: number) {
   next.searchParams.set('sweep', '1');
   next.searchParams.set('chain', String(chain + 1));
   after(async () => {
-    await new Promise((r) => setTimeout(r, CHAIN_PAUSE_MS));
+    // NO PAUSE HERE. The spacing is the child's to take — see CHAIN_PAUSE_MS. Every
+    // millisecond spent in this block is spent on the invocation that has least left.
     const hop = fetch(next.toString(), {
       headers: { Authorization: `Bearer ${secret}` },
       cache: 'no-store',
@@ -336,6 +377,16 @@ export async function GET(request: NextRequest) {
   const authHeaders = () => ({ Authorization: `Zoho-oauthtoken ${token}`, Accept: 'application/json' });
 
   let page = cursor, scanned = 0, complete = false, fetchError: string | null = null;
+
+  // THE CHAIN'S PACING, TAKEN HERE. A chunk reached by a hop waits before its first Zoho
+  // call so consecutive chunks do not run straight into each other's rate window. It is
+  // done in the CHILD, before the chunk clock starts, because this invocation has its
+  // whole 60s ahead of it and the parent that dispatched us had ~12s behind it — see
+  // CHAIN_PAUSE_MS for the hops this cost when the parent paid for it instead. `chain`
+  // is 0 on a trigger call, which needs no spacing because nothing preceded it.
+  if (Number(url.searchParams.get('chain') || '0') > 0) {
+    await new Promise((r) => setTimeout(r, CHAIN_PAUSE_MS));
+  }
 
   const chunkStart = Date.now();
   let budgetHit = false;

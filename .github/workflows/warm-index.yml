@@ -96,7 +96,9 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 30, not 25: the recovery drive below is ~26 calls at ~47s and must be able to reach
+    # its own limit. A job killed by the timeout goes red for a sweep that was working.
+    timeout-minutes: 30
     steps:
       - name: Drive the sweep to completion
         env:
@@ -179,13 +181,18 @@ jobs:
           # a route that is not self-continuing (chaining:false) and a snapshot that has
           # fallen behind whatever is or is not chaining.
           #
-          # A chunk is bounded by a 40s time budget rather than a page count, so on Vercel it
-          # covers ~12 of the 158 pages: a full sweep is ~14 calls. 20 calls at ~65s each is
-          # ~21 minutes, which fits inside this job's timeout-minutes: 25. Thirty did not —
-          # a loop that actually ran to its old limit would have been killed by the timeout
-          # and gone red for running exactly as designed.
+          # A chunk is bounded by a wall-clock time budget rather than a page count
+          # (CHUNK_BUDGET_MS, 32s), so on Vercel it covers ~10 of the 158 pages and a full
+          # sweep is ~18 calls. 26 calls at ~47s each is ~20 minutes, inside this job's
+          # timeout-minutes: 30.
+          #
+          # Both numbers moved with the budget and the cap has to lead it: 20 calls was
+          # sized for ~14 chunks of 40s, and a loop that cannot reach the end of a sweep
+          # reports ::error for a sweep that was progressing perfectly. The 12s spacing is
+          # shorter than the old 20s because the route now takes its own pause before each
+          # chained chunk's first Zoho call, so this no longer has to supply it.
           drive_sweep() {
-            for i in $(seq 1 20); do
+            for i in $(seq 1 26); do
               body=$(curl -sS --max-time 120 \
                 -H "Authorization: Bearer $CRON_SECRET" \
                 "$APP_URL/api/roster-tasks?sweep=1") || {
@@ -214,17 +221,17 @@ jobs:
               # stale, and the age check above is what gets us out the moment it finishes.
               if [ "$(printf '%s' "$body" | jq -r '.locked // false')" = "true" ]; then
                 echo "call $i: another sweep holds the lock; waiting for it."
-                sleep 20
+                sleep 12
                 continue
               fi
 
               echo "call $i: page $(printf '%s' "$body" | jq -r '.nextPage // "?"')"
-              sleep 20
+              sleep 12
             done
 
             # Never return 0 here. A sweep that did not finish must fail the run, or a
             # silently-stalled index looks identical to a healthy one.
-            echo "::error::Sweep did not reach a completed snapshot within 20 calls. Check the [RosterSweep] chain lines in the Vercel logs."
+            echo "::error::Sweep did not reach a completed snapshot within 26 calls. Check the [RosterSweep] chain lines in the Vercel logs."
             return 1
           }
 
