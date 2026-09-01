@@ -52,7 +52,7 @@ export default function Overlay({
         style={{ maxWidth: width }}
         className="z-[200] grid max-h-[85vh] w-[95vw] gap-0 overflow-y-auto
                    rounded-[22px] border border-[var(--gl-line)]
-                   bg-[var(--gl-card)] gl-blur p-6 text-[var(--gl-ink)] shadow-[var(--gl-shadow)]"
+                   bg-[var(--gl-pop)] gl-blur p-6 text-[var(--gl-ink)] shadow-[var(--gl-shadow)]"
         // The scrim is LIGHTER on the light theme. rgba(0,0,0,.65) was tuned against a
         // near-black page; over the pale glass canvas it reads as the lights going out,
         // and the blur is doing most of the separating work anyway. The dark theme keeps

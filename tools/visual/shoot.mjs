@@ -487,6 +487,45 @@ async function captureExtras(page, shot, blurAnyInput, hideVolatile) {
     await shot('view-mywork-top');
   } catch (e) { console.log(`  (view-mywork-top skipped: ${e.message.split('\n')[0]})`); }
 
+  // ── THE FLOATING SURFACES ────────────────────────────────────────────────────
+  // Menus, dropdowns and the palette only exist while something is open, and the view
+  // walk above navigates by keyboard precisely so it cannot land on a control — so none
+  // of them had ever been photographed. That is how a profile menu shipped at 8% opacity
+  // with the page reading straight through its own labels: every surface it was built
+  // from was verified, and the surface it actually rendered on was not.
+  //
+  // Read-only, like everything else here: opening a menu, a filter list or the palette
+  // changes nothing, and each is closed with Escape rather than by choosing an item.
+  const openAndShoot = async (name, open) => {
+    try {
+      await goHome();
+      await open();
+      await page.waitForTimeout(600);
+      await hideVolatile();
+      await shot(name);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+    } catch (e) { console.log(`  (${name} skipped: ${e.message.split('\n')[0]})`); }
+  };
+
+  await openAndShoot('pop-profile-menu', () =>
+    page.getByRole('button', { name: /Account and display settings/ }).click());
+  await openAndShoot('pop-more-menu', () =>
+    page.getByRole('button', { name: /^More$/ }).click());
+  await openAndShoot('pop-palette', () => page.keyboard.press('Control+k'));
+  // The listbox lives on the flat list views, so this one walks there first.
+  await openAndShoot('pop-listbox', async () => {
+    await page.keyboard.press('1');
+    for (let i = 0; i < 12; i++) {
+      const label = await page.locator('.nav-item.active').first().innerText().catch(() => '');
+      if (/all tasks/i.test(label)) break;
+      await page.keyboard.press(']');
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(900);
+    await page.getByRole('button', { name: 'Filter by status' }).click();
+  });
+
   // Detail flyout: open the first task row on All Tasks. Clicking a row only reads.
   try {
     await goHome();

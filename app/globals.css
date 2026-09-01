@@ -155,6 +155,29 @@
      not white. A fixed value, not a computed contrast pick. */
   --gl-pill-fg:#1D1B16;
   --gl-nav-bg:rgba(255,255,255,.5);
+  /* ── THE POPOVER GROUND ─────────────────────────────────────────────────────
+     NOT IN THE SPEC, and needed the moment a menu opened over content.
+
+     --gl-nav-bg is 50%/8% — right for the topbar's nav group, which is INLINE chrome
+     sitting on the canvas with nothing behind it but the gradient. A floating surface is
+     a different problem: it has the page under it, and at 8% white the rows of the view
+     below read straight through the menu's own labels. Blur softens what shows through;
+     it does not stop it being there.
+
+     So menus, dropdowns, the command palette and dialogs take this instead. Still
+     translucent — the canvas gradient still tints it, and the blur still bends what is
+     behind — but only just. The first pass at this used .90/.94 and a task list behind
+     the profile menu still ghosted through its last few rows: legible text over faintly
+     legible other text is worse than either, because the eye keeps trying to resolve the
+     second one.
+
+     THE LIGHT THEME NEEDS MORE THAN THE DARK ONE, which is not obvious and is why the
+     two values differ. What shows through is the CONTRAST of what is behind, not its
+     brightness: the dark theme's ghosts are pale-grey-on-dark and vanish by .97, while
+     the light theme has near-black task text on white behind it and 5% of that is still
+     plainly readable. .98 is where it stops. Under reduce-transparency both go fully
+     opaque with everything else. */
+  --gl-pop:rgba(255,255,255,.98);
   --gl-shadow:0 8px 32px rgba(101,78,190,.16);
   --gl-link:#7C5CE0;
   /* NOT IN THE SPEC — the pressed/hover state of an accented button. The legacy palette
@@ -197,6 +220,10 @@
   --gl-pill-bg:var(--gl-acc);
   --gl-pill-fg:#1D1B16;
   --gl-nav-bg:rgba(255,255,255,.08);
+  /* A DARK base, not more white. Piling white alpha onto a dark theme greys the
+     surface out; the popover has to read as a lifted piece of the same dark material,
+     so it starts from the solid-mode card colour and keeps a little transparency. */
+  --gl-pop:rgba(41,36,60,.97);
   --gl-shadow:0 12px 40px rgba(0,0,0,.42);
   --gl-link:color-mix(in oklab, var(--gl-acc) 45%, #B79BF5);
   --gl-acc-press:color-mix(in oklab, var(--gl-acc) 82%, #1D1B16);
@@ -227,6 +254,7 @@
 :root[data-solid='true'][data-theme='glass']{
   --gl-card:#FCF9FF;
   --gl-nav-bg:#FFFFFF;
+  --gl-pop:#FFFFFF;
   --gl-soft:#F1ECFA;
   --gl-line:rgba(60,50,90,.14);
   --gl-canvas:#EFEAF7;
@@ -234,6 +262,7 @@
 :root[data-solid='true'][data-theme='glassdark']{
   --gl-card:#221E32;
   --gl-nav-bg:#272238;
+  --gl-pop:#272238;
   --gl-soft:#2C2740;
   --gl-line:rgba(255,255,255,.16);
   --gl-canvas:#15121F;
@@ -308,6 +337,47 @@ html[data-theme] input[type='range']::-moz-range-thumb{
 }
 html[data-theme] input[type='range']:disabled{ opacity:.55; }
 html[data-theme] input[type='range']:disabled::-webkit-slider-thumb{ cursor:default }
+
+/* ── THE shadcn TOKENS, RE-POINTED AT GLASS ───────────────────────────────────
+   The --sc-* block above is the ORIGINAL alias set: a fixed dark palette, written when
+   this app had one theme and could not have another. Every shadcn component in the tree
+   reads those names — the command palette's surface is `bg-popover`, which is
+   --sc-popover, which is #1E2435. So the palette opened as an opaque charcoal box in the
+   middle of the light theme, and no amount of --gl- work on the components around it
+   would have changed that.
+
+   Re-pointed here rather than edited up there, for the same reason as everything else in
+   this file: that block is the record of what the dark app was, and an unlayered
+   redeclaration wins without rewriting it.
+
+   Only the SURFACE and INK tokens move. --sc-primary and the chart colours are left on
+   their literals: they are brand and data colours, not theme surfaces, and a chart that
+   re-hued itself with the theme would make two screenshots of the same data disagree. */
+:root[data-theme] {
+  --sc-background:var(--gl-canvas);
+  --sc-foreground:var(--gl-ink);
+  --sc-card:var(--gl-card);
+  --sc-card-foreground:var(--gl-ink);
+  /* The one that mattered: every portalled shadcn surface — the command palette, the
+     dialog, any popover — grounds on this. --gl-pop, so it is translucent like the rest
+     of the glass but still opaque enough to read against. */
+  --sc-popover:var(--gl-pop);
+  --sc-popover-foreground:var(--gl-ink);
+  --sc-secondary:var(--gl-soft);
+  --sc-secondary-foreground:var(--gl-ink);
+  --sc-muted:var(--gl-soft);
+  --sc-muted-foreground:var(--gl-sub);
+  /* shadcn's --accent is "subtle hover background", NOT the brand accent. Confusing the
+     two is the exact collision the --sc- prefix exists to prevent — see the note on that
+     block. It maps to --gl-soft, the app's hover ground; the brand accent is --gl-acc and
+     does not belong here. */
+  --sc-accent:var(--gl-soft);
+  --sc-accent-foreground:var(--gl-ink);
+  --sc-border:var(--gl-line);
+  --sc-input:var(--gl-line2);
+  --sc-ring:var(--gl-focus);
+  --sc-destructive:var(--gl-red);
+}
 
 /* ── THE LAST TWO LEGACY SURFACES ─────────────────────────────────────────────
    The scrollbar thumb and <kbd>. Both are element/pseudo-element rules in @layer

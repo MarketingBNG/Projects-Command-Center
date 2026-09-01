@@ -138,7 +138,7 @@ export function Listbox({
           aria-activedescendant={`${id}-${active}`}
           onKeyDown={onKey}
           className="absolute right-0 z-[150] mt-1.5 max-h-[320px] min-w-full overflow-y-auto
-            rounded-2xl border border-[var(--gl-line)] bg-[var(--gl-nav-bg)] gl-blur p-1.5
+            rounded-2xl border border-[var(--gl-line)] bg-[var(--gl-pop)] gl-blur p-1.5
             shadow-[var(--gl-shadow)] outline-none"
         >
           {options.map((o, i) => (

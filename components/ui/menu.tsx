@@ -33,7 +33,7 @@ export function MenuContent({
         // be in front of both.
         className={cn(
           `z-[150] min-w-[220px] rounded-[18px] border border-[var(--gl-line)]
-           bg-[var(--gl-nav-bg)] gl-blur p-1.5 text-[var(--gl-ink)] shadow-[var(--gl-shadow)]`,
+           bg-[var(--gl-pop)] gl-blur p-1.5 text-[var(--gl-ink)] shadow-[var(--gl-shadow)]`,
           className,
         )}
         {...props}
