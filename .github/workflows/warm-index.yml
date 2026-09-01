@@ -46,30 +46,44 @@ name: Warm task index
 # the board (BOARD_REFRESH_TRIGGER_MS in lib/freshness.ts).
 # True real-time needs Zoho webhooks pushing single-task updates; not built yet.
 #
+# THIS IS NO LONGER THE TRIGGER — it is the RECOVERY (1 Sep 2026).
+#
+# The cadence above was written on the assumption that GitHub delivers ~63% of what it
+# is asked for. Measured again on 1 Sep 2026 it delivered FIVE runs in twenty-four hours
+# against forty-six requested — about 11% — with a four-hour hole in the middle of the
+# working day. That is not a cadence anything can be built on, and no amount of asking
+# for more slots fixes a scheduler that drops them.
+#
+# So the trigger moved out to cron-job.org, which fires on time, calling /api/warm — one
+# fast, keyed call that dispatches a sweep and answers in ~150ms (the sweep endpoint
+# itself takes ~45s to answer, which is longer than any external cron will wait; see the
+# note at the top of app/api/warm/route.ts). Setup is in DEPLOYMENT.md.
+#
+# What is left here is the one job cron-job.org CANNOT do: loop. A single HTTP call
+# cannot rescue a sweep whose self-continuation died mid-chain — that needs a driver
+# willing to keep calling for twenty minutes, which is this file's drive_sweep and the
+# reason it is not simply deleted. It runs a few times a day now instead of forty-six:
+# often enough to catch a stalled chain within a couple of hours, rarely enough that the
+# runner minutes go on recovery rather than on triggering something that is already
+# being triggered reliably.
+#
 # Authentication is the CRON_SECRET shared key — see isKeyedCaller() in the route.
 
 on:
   schedule:
-    # THREE AN HOUR WHILE PEOPLE ARE WORKING, ONE OVERNIGHT — and never on the hour.
+    # RECOVERY CADENCE, NOT A REFRESH CADENCE. cron-job.org keeps the board fresh; this
+    # exists to notice a sweep that stopped halfway and drive it home, so what matters is
+    # not how often it runs but that it runs often enough to bound how long a stalled
+    # chain can go unnoticed. Every two hours bounds it at two — against a snapshot the
+    # app itself calls stale at 50 minutes, which a partner opening the board also fixes.
     #
-    # `*/30` asked for two an hour and delivered 1.26. Measured over 20 consecutive runs on
-    # 26 Aug 2026: median gap 52 min, mean 48, worst 97. Every single run landed at an odd
-    # minute and not one at :00 or :30, which is queueing delay — GitHub's scheduler is
-    # explicitly best-effort and the top of the hour is its most contended slot. Whole slots
-    # were being dropped, not merely delayed, which is why the board read "updated 1h ago".
+    # :07 rather than :00 for the reason the old cadence discovered the hard way: the top
+    # of the hour is GitHub's most contended slot and the one most likely to be dropped.
     #
-    # So: ask for more than we need, at minutes nobody else wants, and only when it matters.
-    # 04:00-14:59 UTC is 09:30-20:30 IST, the working day. At the same ~63% delivery rate
-    # that yields close to the two an hour that was always intended.
-    #
-    # THE BUDGET IS THE CONSTRAINT, and it is why this is not simply three an hour all day.
-    # A run bills one minute (it takes ~50s and GitHub rounds up), against 2,000 included
-    # minutes a month on a private repo. 33 daytime + 13 overnight = 46 a day = ~1,380 a
-    # month. Three an hour around the clock would be 2,160 — over the allowance, and the
-    # sweep would go dark for the last week of every month, which is a worse failure than the
-    # staleness it exists to fix.
-    - cron: '13,33,53 4-14 * * *'
-    - cron: '13 0-3,15-23 * * *'
+    # 12 runs a day at ~1 minute each is ~360 minutes a month against the 2,000 a private
+    # repo gets, leaving ample headroom for the ~22-minute drive on the runs that find
+    # something to fix. The old 46-a-day cadence spent the same allowance on triggering.
+    - cron: '7 */2 * * *'
   workflow_dispatch:
     inputs:
       restart:

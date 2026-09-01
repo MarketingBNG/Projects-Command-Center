@@ -345,5 +345,47 @@ console.log('=== M. health: the config inventory needs the monitoring key ===');
   if (saved === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = saved;
 }
 
+// ── S. /api/warm: the trigger has one key and no session path ────────────
+console.log('=== S. warm: the external-scheduler trigger accepts the key and nothing else ===');
+{
+  const { GET } = await import('@/app/api/warm/route.ts');
+  const saved = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'test-trigger-secret';
+
+  // The point of this endpoint is that it answers in milliseconds, so an external cron
+  // with a 30s ceiling records a success rather than a timeout — but the thing worth a
+  // test is the GATE, since a trigger anyone can call is a trigger anyone can use to
+  // spend the firm's Zoho budget. There is no session path here at all, which is what the
+  // second assertion is for: a signed-in partner is refused exactly like an anonymous
+  // caller, because being signed in is not how this door opens.
+  anon();
+  eq('warm refuses an anonymous caller', (await GET(req('https://x.test/api/warm'))).status, 401);
+
+  as(PARTNER);
+  eq('warm refuses even a partner session — key only', (await GET(req('https://x.test/api/warm'))).status, 401);
+
+  anon();
+  eq('warm refuses a wrong key', (await GET(req('https://x.test/api/warm', {
+    headers: { authorization: 'Bearer not-the-secret' } }))).status, 401);
+
+  // THE ACCEPT PATH IS NOT ASSERTED HERE, and the reason is worth writing down rather
+  // than leaving as a gap someone fills in badly later. A keyed call schedules an
+  // after() callback that fetches the sweep endpoint, and after() runs in this process,
+  // so the assertion would send a real request to a made-up host and drag an unrelated
+  // subsystem's failure into a suite about authorisation. Verified against the running
+  // app instead — HTTP 202 {"ok":true,"dispatched":true} in 149ms — which is also the
+  // only place the latency claim can honestly be measured.
+
+  // An unset secret must refuse everyone rather than admit everyone. isKeyedCaller
+  // returns false on an empty secret; this proves the route leans on that rather than
+  // comparing against '' and letting a bare "Bearer " through.
+  delete process.env.CRON_SECRET;
+  eq('with no CRON_SECRET set, nobody is keyed', (await GET(req('https://x.test/api/warm', {
+    headers: { authorization: 'Bearer ' } }))).status, 401);
+
+  if (saved === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = saved;
+}
+
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

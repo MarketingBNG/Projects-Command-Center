@@ -132,21 +132,61 @@ Push to `main`. Vercel builds and promotes automatically.
 
 Rollback: Deployments → pick an earlier one → **Promote to Production**.
 
-## No scheduler
+## Keeping the task index fresh
 
-There is **no cron and no `vercel.json`**, which means **no plan requirement** — this
-runs on Hobby.
+There is still **no Vercel cron and no `vercel.json`**, so **no plan requirement** — this
+runs on Hobby. What keeps the board fresh is four things, in order of who normally does
+the work:
 
-That is a deliberate reversal. The port originally carried the worker's 14-minute cron
-across, and it was wrong twice over: it warmed `zohocache:*`, which the new UI does not
-read, and it depended on `active_project_ids`, which nothing writes any more — so it
-would have returned `404` on every run while looking scheduled and healthy. Hobby's
-one-cron-a-day limit then made the obvious fix impossible anyway, because a single
-invocation cannot finish a multi-chunk sweep inside the function timeout.
+1. **cron-job.org** calls `/api/warm` every 20 minutes. That is the trigger.
+2. **The route continues itself.** One trigger sweeps all ~158 pages by chaining chunk to
+   chunk (`continueSweep` in `app/api/roster-tasks/route.ts`), with no scheduler attached.
+3. **`.github/workflows/warm-index.yml`** runs every two hours as *recovery*. It is the
+   only party that can loop for twenty minutes, which is what a sweep whose chain died
+   mid-flight needs. It is deliberately no longer the trigger — see below.
+4. **A browser.** A partner opening a board older than `BOARD_REFRESH_TRIGGER_MS` starts
+   a sweep too (`lib/sweep.ts`), so real demand is always able to refresh.
 
-The client drives the sweep instead. It is the only party that knows whether anyone
-actually needs the data, so the Zoho budget is spent on real demand rather than on a
-03:00 rebuild for nobody.
+### Why the trigger is not GitHub Actions
+
+It was, and GitHub did not deliver it. Measured 1 Sep 2026: **five scheduled runs in
+twenty-four hours against forty-six requested** — about 11% — including a four-hour hole
+in the middle of the working day. GitHub's scheduler is documented as best-effort and at
+this repo's cadence it was dropping most slots silently, so the board read "updated 1h
+ago" while every check was green.
+
+### Setting up the cron-job.org job
+
+One job, created once. The free tier is enough.
+
+| Field | Value |
+| --- | --- |
+| URL | `https://<domain>/api/warm` |
+| Schedule | every 20 minutes (`*/20`) |
+| Request method | `GET` |
+| Request timeout | 30s (the maximum; the call answers in well under a second) |
+| Header | `Authorization: Bearer <CRON_SECRET>` |
+| Treat as success | HTTP `2xx` — the endpoint answers **202** |
+| Save responses | on, for the first day, so the 202 body is visible in the history |
+
+The header is the whole authentication: `/api/warm` has no session path at all and
+refuses a signed-in partner exactly as it refuses a stranger. Use the same `CRON_SECRET`
+value that is set in Vercel. **Do not** put the secret in the URL as a query parameter —
+it would land in logs and in cron-job.org's own history.
+
+`/api/warm` answers `202 {"ok":true,"dispatched":true}` in ~150ms and does the ~45s sweep
+call afterwards. That split is the point: `/api/roster-tasks?sweep=1` does a chunk of work
+*before* it answers, which is longer than cron-job.org's 30s ceiling, so pointing the job
+straight at it would record a timeout on every single execution. Confirm with:
+
+```bash
+curl -i -H "Authorization: Bearer $CRON_SECRET" https://<domain>/api/warm
+# HTTP/2 202 ... {"ok":true,"dispatched":true}
+```
+
+Then look for `[RosterSweep] trigger -> HTTP 200` in the Vercel logs, followed by the
+`chain N CONFIRMED` lines. The trigger and the hops it started share that prefix, so one
+grep reads the whole sweep as one story.
 
 ## Verifying a deploy
 
