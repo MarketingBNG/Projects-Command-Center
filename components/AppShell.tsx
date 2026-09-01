@@ -447,14 +447,27 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   // StoreProvider (app/page.tsx mounts the store behind the auth gate), so it cannot see
   // tasks. See the note in ThemeProvider.tsx.
   //
-  // The ratio is overdue over tracked — both from `counts`, which is the same
-  // viewCounts() every badge in the app reads, so the veil can never disagree with the
-  // numbers on screen. `closedOut` is "nothing due today is still open", which is the
-  // day-is-done state the green veil is for; on an empty snapshot it is false, because a
-  // day with no data is not a day that closed.
+  // THE DENOMINATOR IS THE DAY, NOT THE PORTAL. The first version of this divided
+  // overdue by every tracked task, which sounds like "how much of the work is late" and
+  // is in fact unusable here: 2,274 tracked against 103 overdue is a ratio of 0.045, and
+  // 41% of those tasks have no due date at all and can never be late. The ratio could not
+  // reach 0.18 on any realistic day, so three of the mode's four states were unreachable
+  // and the veil was permanently Calm. Measured on the live index before changing it.
+  //
+  // Overdue over (overdue + today's list) is the question the veil is actually asking:
+  // of the work in play right now, how much of it is already behind. 103 late against 73
+  // on today's list is Heavy, and it should be.
+  //
+  // Both numbers come from `counts`, the same viewCounts() every badge reads, so the veil
+  // cannot disagree with the figures on screen.
+  const pressing = counts.overdue + counts.today;
   useAmbienceLoad(
-    tracked.length ? counts.overdue / tracked.length : 0,
-    tracked.length > 0 && counts.today === 0,
+    pressing ? counts.overdue / pressing : 0,
+    // "Day closed" means nothing due today AND nothing late — not merely an empty Today
+    // list, which was the old test and would have painted the day green while 103 tasks
+    // sat overdue. On an empty snapshot it stays false: a day with no data is not a day
+    // that closed.
+    tracked.length > 0 && counts.today === 0 && counts.overdue === 0,
   );
 
   const subtitle = !state.tasks.length
