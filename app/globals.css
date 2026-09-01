@@ -740,7 +740,8 @@ html[data-theme] :is(input,select,textarea):focus-visible{
      `transform` has the same trap waiting. */
 
   /* ── TOAST ── */
-  @keyframes slideIn{from{transform:translateX(30px);opacity:0}to{transform:translateX(0);opacity:1}}
+  /* @keyframes slideIn is gone: the entrance moved to motion in components/Toast.tsx so
+     the toast can also animate OUT, which a CSS animation cannot do across an unmount. */
 
   /* ── MISC ── */
 

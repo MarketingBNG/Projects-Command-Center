@@ -6,7 +6,9 @@
 // not a bug: until the team enters real estimates in Zoho there is nothing honest to
 // show, and a strip of zeros would imply everyone has an empty day.
 
+import { motion, useReducedMotion } from 'motion/react';
 import { capacityRows, fmtHoursShort, DAILY_CAPACITY_HOURS } from '@/lib/capacity';
+import { MOVE, when } from '@/lib/motion';
 import type { Task } from '@/lib/types';
 
 export default function CapacityStrip({
@@ -15,6 +17,7 @@ export default function CapacityStrip({
   tasks: Task[];
   matchDay: (due: string) => boolean;
 }) {
+  const still = useReducedMotion();
   const rows = capacityRows(tasks, matchDay);
   if (!rows.length) return null;
 
@@ -44,9 +47,20 @@ export default function CapacityStrip({
                 {(r.name || '—').split(' ')[0]}
               </span>
               <span className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-[var(--gl-line)]">
-                <span
+                {/* The one animation in this file, and it is the bar filling from
+                    empty to its share of the day. It reads as a measurement being
+                    taken, which is what it is — and it makes the over-capacity ones
+                    (red, pinned at 100%) the last thing to finish moving, so the eye
+                    lands on them.
+
+                    `width` as a percentage string is animatable by motion because both
+                    ends are percentages; going from `0` to `'62%'` would not be, which
+                    is why the initial is spelled '0%'. */}
+                <motion.span
                   className={`block h-full ${over ? 'bg-[var(--gl-red)]' : 'bg-[var(--gl-green)]'}`}
-                  style={{ width: `${pct}%` }}
+                  initial={still ? false : { width: '0%' }}
+                  animate={{ width: `${pct}%` }}
+                  transition={when(still, MOVE)}
                 />
               </span>
               <span className={`shrink-0 grow-0 basis-auto tabular-nums ${

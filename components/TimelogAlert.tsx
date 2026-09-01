@@ -20,6 +20,8 @@
 // before acting. The decision lives in lib/timelog.ts; this file only draws it.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { FADE, when } from '@/lib/motion';
 import { buildTimelogAlert, TIMELOG_COPY, type TimelogStatus } from '@/lib/timelog';
 import type { CurrentUser } from '@/lib/types';
 
@@ -37,6 +39,7 @@ const inlineBtn: React.CSSProperties = {
 export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUser; onManageLeave: () => void }) {
   const [status, setStatus] = useState<TimelogStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const still = useReducedMotion();
 
   // Two things that look like one. `busy` drives the button (disabled + "Rechecking…"),
   // and the ref is the re-entrancy guard. They were the same useState before, which
@@ -85,14 +88,30 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
 
   const full = user.role === 'partner' || user.role === 'controller';
   const a = buildTimelogAlert(status, user.email, full);
-  if (!a.mine && !a.missing && !a.allClear) return null;
 
   const leaveBtn = <button style={inlineBtn} onClick={onManageLeave}>{TIMELOG_COPY.leaveButton}</button>;
 
+  // These three arrive LATE — /api/timelogs/week is a network round trip, and on a cold
+  // cache a sweep behind it — so they land on a view somebody is already reading. A
+  // crossfade on FADE is the whole treatment: no travel, no height animation. Height
+  // was tried and is wrong here, because "Rechecking…" swaps one of these blocks for
+  // another of a different length and an opening box under the reader's cursor is worse
+  // than a shifted one. Fading is enough to say new information appeared.
+  //
+  // One AnimatePresence over all three, so the partner list replacing the all-clear
+  // line (or the reverse, after leave is recorded) crossfades instead of cutting.
   return (
-    <>
+    <AnimatePresence initial={false}>
       {a.mine && (
-        <div data-volatile style={wrap('var(--gl-orange)')}>
+        <motion.div
+          key="mine"
+          data-volatile
+          style={wrap('var(--gl-orange)')}
+          initial={still ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={when(still, FADE)}
+        >
           <b style={{ color: 'var(--gl-ink)' }}>{TIMELOG_COPY.mineTitle(a.mine.range)}</b><br />
           {TIMELOG_COPY.mineBody}{' '}
           {/* "I just logged it" — forces a rebuild past the 6h cache. Without this,
@@ -106,11 +125,19 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
               {TIMELOG_COPY.mineAsOf(a.mine.asOf)}
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {a.missing && (
-        <div data-volatile style={wrap('var(--gl-red)')}>
+        <motion.div
+          key="missing"
+          data-volatile
+          style={wrap('var(--gl-red)')}
+          initial={still ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={when(still, FADE)}
+        >
           <b style={{ color: 'var(--gl-ink)' }}>{TIMELOG_COPY.missingTitle(a.missing.range)}</b><br />
           <span style={{ color: 'var(--gl-red)' }}>{TIMELOG_COPY.missingCount(a.missing.people.length)}</span>{' '}
           {a.missing.people.join(', ')}
@@ -121,19 +148,26 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
               <><br />{TIMELOG_COPY.notAssessed(a.missing.notAssessed)}</>
             )}
           </div>
-        </div>
+        </motion.div>
       )}
 
       {a.allClear && (
         // Nobody missing — no alarm, but partners still need a way in to record leave
         // BEFORE someone is wrongly flagged. One quiet line, not a banner.
-        <div style={{ fontSize: 11.5, color: 'var(--gl-sub)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <motion.div
+          key="allclear"
+          style={{ fontSize: 11.5, color: 'var(--gl-sub)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}
+          initial={still ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={when(still, FADE)}
+        >
           <span>{TIMELOG_COPY.allClear(a.allClear.range)}</span> {leaveBtn}
           {a.allClear.notAssessed.length > 0 && (
             <span style={{ opacity: .8 }}>· not assessed: {a.allClear.notAssessed.map((n) => n.name).join(', ')}</span>
           )}
-        </div>
+        </motion.div>
       )}
-    </>
+    </AnimatePresence>
   );
 }
