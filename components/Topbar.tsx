@@ -17,6 +17,8 @@
 
 import { useMemo } from 'react';
 import { Bell, ChevronDown, RefreshCw } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { MOVE, when } from '@/lib/motion';
 import Clock from './Clock';
 import ProfileMenu from './ProfileMenu';
 import { Menu, MenuContent, MenuCount, MenuItem, MenuTrigger } from '@/components/ui/menu';
@@ -36,6 +38,37 @@ export type SyncState = 'ok' | 'warn' | 'fail';
 // Hardcoding the six the way the prototype does would render a dead Alerts pill for every
 // member in the roster.
 const PRIMARY = ['mywork', 'board', 'today', 'week', 'insights', 'alerts'];
+
+/**
+ * The active pill's BACKGROUND, as one element that moves between buttons.
+ *
+ * This is the whole mechanism, and the reason it is a component rather than a class:
+ * there is exactly one of these in the nav at a time, and every instance shares
+ * `layoutId`, so when it unmounts inside the old button and mounts inside the new one in
+ * the same render, motion measures both boxes and slides the survivor between them. A
+ * per-button `background` cannot do that no matter how it is transitioned — two
+ * different elements fading in and out is a crossfade, not a movement, and reads as the
+ * highlight blinking across the bar rather than travelling.
+ *
+ * It is absolutely positioned and BEHIND the label (the label gets `relative z-[1]`),
+ * because the thing that slides must not carry the text with it — the outgoing label has
+ * to stay put and fade to its resting colour while the pill leaves.
+ *
+ * Reduced motion gets STILL via when(), which places the pill on the new tab in the same
+ * frame. That is not a courtesy: shoot.mjs captures with reducedMotion 'reduce' and names
+ * every shot from '.nav-item.active', so a pill still in flight would land mid-bar in the
+ * baseline.
+ */
+function NavPill({ still }: { still: boolean | null }) {
+  return (
+    <motion.span
+      layoutId="nav-pill"
+      aria-hidden
+      className="absolute inset-0 rounded-full bg-[var(--gl-pill-bg)]"
+      transition={when(still, MOVE)}
+    />
+  );
+}
 
 /** Snapshot-age tones for the sync label, keyed by freshnessDisplay()'s `dot`. */
 const FRESH_TONE = { yellow: 'var(--gl-amber)', red: 'var(--gl-red)' };
@@ -103,6 +136,7 @@ export default function Topbar({
     : ((FRESH_TONE as Record<string, string>)[fresh.dot || ''] ?? 'var(--gl-green)');
 
   const go = (tab: string) => dispatch({ type: 'switchTab', tab });
+  const still = useReducedMotion();
 
   return (
     <div
@@ -145,23 +179,26 @@ export default function Topbar({
               aria-current={active ? 'page' : undefined}
               onClick={() => go(t.id)}
               title={VIEW_COUNT_HINT[t.id] ? `${t.label}: ${badges[t.id] ?? 0} ${VIEW_COUNT_HINT[t.id]}` : t.label}
-              className={`nav-item ${active ? 'active' : ''} flex min-h-11 shrink-0 cursor-pointer
-                appearance-none items-center gap-1.5 whitespace-nowrap rounded-full border-0
-                px-4 text-[13px] transition-colors ${
+              // `relative` is load-bearing now — NavPill is inset-0 against this button.
+              // The active branch no longer sets a background; the pill IS the background.
+              className={`nav-item ${active ? 'active' : ''} relative flex min-h-11 shrink-0
+                cursor-pointer appearance-none items-center gap-1.5 whitespace-nowrap rounded-full
+                border-0 bg-transparent px-4 text-[13px] transition-colors ${
                 active
-                  ? 'bg-[var(--gl-pill-bg)] font-semibold text-[var(--gl-pill-fg)]'
-                  : 'bg-transparent font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
+                  ? 'font-semibold text-[var(--gl-pill-fg)]'
+                  : 'font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
               }`}
             >
-              {t.label}
+              {active && <NavPill still={still} />}
+              <span className="relative z-[1]">{t.label}</span>
               {/* Alerts is the one pill that carries a count. The others have one too, but
                   putting six numbers in the group turns a navigation bar into a dashboard
                   and none of them reads. The rest live in More, where there is room, and
                   in the title above. */}
               {t.id === 'alerts' && alertCount > 0 && (
                 <span
-                  className="grid h-[18px] min-w-[18px] place-items-center rounded-full px-1
-                    text-[12px] font-bold"
+                  className="relative z-[1] grid h-[18px] min-w-[18px] place-items-center
+                    rounded-full px-1 text-[12px] font-bold"
                   style={{
                     background: active ? 'var(--gl-pill-fg)' : 'var(--gl-acc)',
                     color: active ? 'var(--gl-pill-bg)' : 'var(--gl-pill-fg)',
@@ -180,16 +217,21 @@ export default function Topbar({
               // The `.nav-item active` pair goes on the TRIGGER when a More item is
               // selected, not on the item inside the closed menu — the harness reads the
               // visible active label, and the menu content is not in the DOM until opened.
-              className={`nav-item ${activeOverflow ? 'active' : ''} flex min-h-11 shrink-0
+              className={`nav-item ${activeOverflow ? 'active' : ''} relative flex min-h-11 shrink-0
                 cursor-pointer appearance-none items-center gap-1 whitespace-nowrap rounded-full
-                border-0 px-4 text-[13px] transition-colors ${
+                border-0 bg-transparent px-4 text-[13px] transition-colors ${
                 activeOverflow
-                  ? 'bg-[var(--gl-pill-bg)] font-semibold text-[var(--gl-pill-fg)]'
-                  : 'bg-transparent font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
+                  ? 'font-semibold text-[var(--gl-pill-fg)]'
+                  : 'font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
               }`}
             >
-              {activeOverflow?.label ?? 'More'}
-              <ChevronDown size={14} aria-hidden />
+              {/* The SAME layoutId as the primary pills, deliberately. Jumping to a More
+                  view (or back out of one) is the same navigation as any other, and the
+                  highlight travelling to the end of the bar is what says the selection
+                  went into the dropdown rather than away. */}
+              {activeOverflow && <NavPill still={still} />}
+              <span className="relative z-[1]">{activeOverflow?.label ?? 'More'}</span>
+              <ChevronDown size={14} aria-hidden className="relative z-[1]" />
             </MenuTrigger>
             <MenuContent align="center">
               {overflow.map((t) => (
