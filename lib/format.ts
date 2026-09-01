@@ -46,10 +46,10 @@ export function statClass(s: string | null | undefined): string {
 }
 
 export function progColor(p: number): string {
-  if (p >= 100) return 'var(--green)';
-  if (p >= 60) return 'var(--accent)';
-  if (p >= 30) return 'var(--yellow)';
-  return 'var(--red)';
+  if (p >= 100) return 'var(--gl-green)';
+  if (p >= 60) return 'var(--gl-link)';
+  if (p >= 30) return 'var(--gl-amber)';
+  return 'var(--gl-red)';
 }
 
 export function priClass(p: string | null | undefined): string {
@@ -169,18 +169,56 @@ export function fmtDate(str: string): string {
 
 // avatarHtml() built an HTML string; JSX escapes for us, so only the computed values
 // survive. BUG-COMPATIBLE ON PURPOSE: when the owner is not on the roster, `col`
-// falls back to the string 'var(--text3)' and `background` becomes the invalid
-// 'var(--text3)20' — exactly as it did in v27.43. Browsers drop the invalid
+// falls back to the string 'var(--gl-mut)' and `background` becomes the invalid
+// 'var(--gl-mut)20' — exactly as it did in v27.43. Browsers drop the invalid
 // declaration and the chip renders transparent, which is the look people know.
 // Fixing it is a separate, labelled change.
+/**
+ * The initials disc. Recipe from spec §5 of the glass revamp.
+ *
+ * Three things changed with that revamp, and each was a real defect at glass sizes:
+ *
+ *  * FONT SIZE IS PROPORTIONAL, `round(sz * 0.36)`, not the old two-step 9px/11px. That
+ *    step meant a 28px disc and a 40px disc both drew 11px initials — fine on the small
+ *    one, lost inside the large one.
+ *
+ *    THIS IS THE ONE PLACE THE 12px TYPE FLOOR IS NOT MET, and the exception is
+ *    deliberate rather than an oversight. Spec §7 sets the floor and spec §5 sets this
+ *    formula, and at the sizes the app actually asks for — 18px in a week chip, 26px in
+ *    a member card — the two cannot both hold: 12px inside an 18px disc overflows its
+ *    own circle, so the "accessible" version is the illegible one. Initials are a
+ *    graphic identifier, not text to be read: every one of them sits beside, or inside
+ *    the accessible name of, an element that spells the person's full name. Raising the
+ *    DISC is the real fix where a call site can afford it; cramming the glyphs is not.
+ *  * ALPHA IS 17%, not the old `${col}20` (12.5%). On a translucent card the old disc was
+ *    all but invisible — the card is already showing the gradient through it.
+ *  * WEIGHT AND TRACKING are explicit. Two letters at small sizes need the extra weight
+ *    to hold, and `.02em` stops pairs like "MT" reading as one glyph.
+ *
+ * The colour is still the member's TEAM accent from the roster, at full strength for the
+ * text and at 17% for the disc, so the disc identifies the team and the letters the
+ * person. Unknown names fall back to a neutral ink rather than to an accent that would
+ * claim a team membership the roster does not have.
+ */
 export function avatarProps(name: string, sz = 22) {
   const m = matchMemberByName(name || '');
   const ini = m ? m.initials : (name || '?').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  const col = m ? m.color : 'var(--text3)';
-  const fs = sz <= 22 ? 9 : 11;
+  const col = m ? m.color : 'var(--gl-mut)';
+  const fs = Math.round(sz * 0.36);
   return {
     initials: ini,
-    style: { width: `${sz}px`, height: `${sz}px`, background: `${col}20`, color: col, fontSize: `${fs}px` } as React.CSSProperties,
+    style: {
+      width: `${sz}px`, height: `${sz}px`,
+      // `2b` is 17% of 255. Hex alpha rather than color-mix() because `col` can be a
+      // var() reference for the unknown-name fallback, and color-mix() of a var() that
+      // resolves to a keyword is invalid at computed-value time — it would drop the
+      // whole background rather than degrade.
+      background: col.startsWith('var(') ? 'var(--gl-soft)' : `${col}2b`,
+      color: col,
+      fontSize: `${fs}px`,
+      fontWeight: 600,
+      letterSpacing: '.02em',
+    } as React.CSSProperties,
   };
 }
 

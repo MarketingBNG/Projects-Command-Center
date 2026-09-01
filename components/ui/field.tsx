@@ -19,27 +19,31 @@
 // a screen reader announced an unlabelled edit box. useId() pairs them here so a call
 // site cannot forget.
 //
-// Deliberately NOT using shadcn's Select for the one <select>: Radix's Select is a
-// portalled listbox with a different look and keyboard model, and swapping a 4-option
-// native picker for it would change the UI rather than preserve it.
+// SelectField no longer wraps a native <select>. That note used to say Radix's Select was
+// rejected because swapping a 4-option native picker for a portalled one would change the
+// UI rather than preserve it — still true, and Radix is still not what is used. What
+// changed is that the native popup cannot be themed to match glass at all (spec §6), so
+// preserving it stopped being an option. It is components/ui/listbox.tsx now: inline, not
+// portalled, so it still opens inside the dialog that contains it.
 
 import { useId } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Listbox, type Option } from '@/components/ui/listbox';
 import { cn } from '@/lib/utils';
 
 /** Shared control skin, matching `.form-row input, .form-row select, .form-row textarea`. */
-const CONTROL = 'w-full rounded-[var(--radius)] border border-[var(--border)] '
-  + 'bg-[var(--bg3)] px-3 py-2 text-[13px] text-[var(--text)] shadow-none '
-  + 'transition-[border-color] duration-150 placeholder:text-[var(--text3)] '
-  + 'focus-visible:border-[var(--accent)] focus-visible:ring-0 focus-visible:outline-none';
+const CONTROL = 'w-full rounded-[var(--radius)] border border-[var(--gl-line)] '
+  + 'bg-[var(--gl-soft)] px-3 py-2 text-[13px] text-[var(--gl-ink)] shadow-none '
+  + 'transition-[border-color] duration-150 placeholder:text-[var(--gl-sub)] '
+  + 'focus-visible:border-[var(--gl-acc)] focus-visible:ring-0 focus-visible:outline-none';
 
 export function FieldLabel({ htmlFor, children }: { htmlFor?: string; children: React.ReactNode }) {
   return (
     <Label
       htmlFor={htmlFor}
-      className="mb-[5px] block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text3)]"
+      className="mb-[5px] block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--gl-sub)]"
     >
       {children}
     </Label>
@@ -102,19 +106,31 @@ export function TextAreaField({
   );
 }
 
-/** Native <select>, labelled properly. See the note above on why this is not Radix. */
+/**
+ * A labelled picker. Takes `options` rather than <option> children, because the listbox
+ * needs the label text as a string to render the closed trigger — children would give it
+ * React nodes it cannot put inside a button.
+ *
+ * `label` doubles as the accessible name of the control, so the two cannot drift.
+ */
 export function SelectField({
-  label, className, children, ...props
-}: React.ComponentProps<'select'> & { label: React.ReactNode }) {
-  const id = useId();
+  label, value, options, onChange, className,
+}: {
+  label: string;
+  value: string;
+  options: Option[];
+  onChange: (v: string) => void;
+  className?: string;
+}) {
   return (
-    <Field label={label} htmlFor={id}>
-      {/* [&>option] carries over `.form-row select option{background:var(--bg3)}`:
-          color-scheme:dark alone leaves the popup list lighter than the control on
-          Windows Chrome, so the explicit ground is still needed. */}
-      <select id={id} className={cn(CONTROL, '[&>option]:bg-[var(--bg3)]', className)} {...props}>
-        {children}
-      </select>
+    <Field label={label}>
+      <Listbox
+        value={value}
+        options={options}
+        onChange={onChange}
+        ariaLabel={label}
+        className={cn('w-full justify-between', className)}
+      />
     </Field>
   );
 }

@@ -6,10 +6,9 @@
 // identical one in Requests.tsx, and an inlined variant in Reschedule.tsx — which had
 // already drifted: two applied `width` as `width`, the third as `maxWidth`.
 //
-// The look is matched to the .overlay/.modal rules it replaces, declaration by
-// declaration: rgba(0,0,0,.65) backdrop with blur(4px) at z-index 200, a --bg2 card on a
-// 1px --border hairline at --radius2, 24px padding, 520px default, 95vw cap, 85vh cap
-// with overflow-y auto, and a 16px/600 title with 18px beneath it.
+// The look is the glass revamp's card: a 22px radius on a --gl-line hairline over
+// --gl-card with the blur, 24px padding, 520px default, 95vw cap, 85vh cap with
+// overflow-y auto, and a 16px/600 title with 18px beneath it.
 //
 // What Radix adds, and the reason for the swap: Escape closes, focus is trapped and
 // returned to whatever opened the dialog, background scroll locks, and the dialog is
@@ -51,10 +50,15 @@ export default function Overlay({
       <DialogContent
         id={id}
         style={{ maxWidth: width }}
-        className="z-[200] grid w-[95vw] max-h-[85vh] gap-0 overflow-y-auto
-                   rounded-[var(--radius2)] border border-[var(--border)]
-                   bg-[var(--bg2)] p-6 text-[var(--text)] shadow-[var(--shadow2)]"
-        overlayClassName="z-[200] bg-black/65 backdrop-blur-[4px]"
+        className="z-[200] grid max-h-[85vh] w-[95vw] gap-0 overflow-y-auto
+                   rounded-[22px] border border-[var(--gl-line)]
+                   bg-[var(--gl-card)] gl-blur p-6 text-[var(--gl-ink)] shadow-[var(--gl-shadow)]"
+        // The scrim is LIGHTER on the light theme. rgba(0,0,0,.65) was tuned against a
+        // near-black page; over the pale glass canvas it reads as the lights going out,
+        // and the blur is doing most of the separating work anyway. The dark theme keeps
+        // a heavier one because a thin scrim there does not separate at all. Values from
+        // the prototype's palBackStyle: .25 light, .5 dark.
+        overlayClassName="z-[200] bg-black/25 backdrop-blur-[4px] dark:bg-black/50"
         // No X in the corner: the old shell had none, and every modal here already ends
         // in an explicit Cancel or Close. Adding one would be a visible change to a
         // component whose whole point is that nothing looks different.

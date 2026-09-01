@@ -17,6 +17,7 @@
 // says ship the board read-only and look at the layout for a day first.
 
 import { useStore } from '@/lib/store';
+import { FilterChip, PageHead, SearchField } from '@/components/ui/glass';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNowMinute } from '@/lib/use-now';
@@ -30,21 +31,14 @@ import type { CurrentUser, Task } from '@/lib/types';
 // this cell. c.cls comes from BOARD_COLS, so this stays a lookup keyed on the same
 // values rather than a second place deciding what "overdue" looks like.
 const CHIP_EDGE: Record<string, string> = {
-  ov: 'border-l-[var(--red)]',
-  td: 'border-l-[var(--accent)]',
-  tm: 'border-l-[var(--cyan)]',
-  wk: 'border-l-[var(--purple)]',
-  ur: 'border-l-[var(--red)]',
-  up: 'border-l-[var(--text4)]',
-  un: 'border-l-[var(--yellow)]',
+  ov: 'border-l-[var(--gl-red)]',
+  td: 'border-l-[var(--gl-acc)]',
+  tm: 'border-l-[var(--gl-cyan)]',
+  wk: 'border-l-[var(--gl-purple)]',
+  ur: 'border-l-[var(--gl-red)]',
+  up: 'border-l-[var(--gl-line2)]',
+  un: 'border-l-[var(--gl-amber)]',
 };
-
-// .bd-fbtn / .bd-fbtn.on — same filter-button look as TabPanels uses.
-const FBTN = 'cursor-pointer rounded-[var(--radius)] border border-[var(--border)] '
-  + 'bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] '
-  + 'transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] '
-  + '[&>option]:bg-[var(--bg2)]';
-const FBTN_ON = 'border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)] text-[var(--accent)]';
 
 const FILTERS: [string, string][] = [
   ['focus', 'Focus'], ['active', 'Active now'], ['overdue', 'Overdue'],
@@ -70,7 +64,7 @@ export default function Board({
   // -- SEARCH IS LOCAL STATE, NOT STORE STATE ---------------------------------
   // It used to dispatch { type: 'boardSearch' } on every keystroke. The store holds the
   // task array as well as the UI flags and memoises its context value on [state], so a
-  // new value on any dispatch re-rendered EVERY consumer -- Sidebar, Topbar, DetailPanel,
+  // new value on any dispatch re-rendered EVERY consumer -- the nav, Topbar, DetailPanel,
   // CommandPalette and all seven views -- and AppShell with them, which re-runs the
   // project join and the scope walk that feed `tracked`. One character typed here cost a
   // re-render of the whole application, on a 2,274-task board.
@@ -81,7 +75,7 @@ export default function Board({
   // is nothing left worth deferring. A debounce would only add latency to a filter that
   // is now cheap.
   //
-  // boardFilter STAYS in the store: Sidebar reads it for its badge count and AppShell for
+  // boardFilter STAYS in the store: Topbar reads it for its badge count and AppShell for
   // the topbar's "N in this view", so that one genuinely is shared.
   const [search, setSearch] = useState('');
 
@@ -213,33 +207,33 @@ export default function Board({
 
   return (
     <div>
-      <div className="mb-[14px] flex flex-wrap items-center gap-2">
-        {FILTERS.map(([k, l]) => (
-          <button
-            key={k}
-            className={`${FBTN} ${state.boardFilter === k ? FBTN_ON : ''}`}
-            onClick={() => dispatch({ type: 'boardFilter', filter: k })}
-          >{l}</button>
-        ))}
-        <input
-          // .bd-search stays in the class list as a HOOK — Shortcuts.tsx resolves the
-          // '/' shortcut with querySelector('#content .bd-search'). Its styling is now
-          // here, so the CSS rule could be deleted.
-          className="bd-search ml-auto min-w-[200px] rounded-[var(--radius)]
-            border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1.5
-            text-[12px] text-[var(--text)]"
+      {/* The count line IS the header's subtitle here, rather than a separate band under
+          the filters as it was. It carries three facts that a bare number cannot - how
+          many tasks, across how many people, under which filter - and the filter name is
+          the one that stops the board reading as the whole portal when it is not. */}
+      <PageHead
+        title="Board"
+        count={`${shown} open · ${people} ${people !== 1 ? 'people' : 'person'} · ${state.boardFilter} view${q ? ` · "${search}"` : ''}`}
+      >
+        {/* .bd-search stays in the class list as a HOOK - Shortcuts.tsx resolves the '/'
+            shortcut with querySelector('#content .bd-search'), so renaming it away
+            silently kills search-on-slash. */}
+        <SearchField
+          className="bd-search"
           placeholder="Search client / task…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-      </div>
+      </PageHead>
 
-      <div className="mb-2.5 text-[12px] text-[var(--text2)] [&_b]:text-[var(--text)]">
-        <b>{shown}</b> open task{shown !== 1 ? 's' : ''} across{' '}
-        <b>{people}</b> {people !== 1 ? 'people' : 'person'}
-        {' · '}<span className="text-[var(--text3)]">
-          {state.boardFilter} view{q ? ` · "${search}"` : ''}
-        </span>
+      <div className="mb-[18px] mt-4 flex flex-wrap items-center gap-2">
+        {FILTERS.map(([k, l]) => (
+          <FilterChip
+            key={k}
+            on={state.boardFilter === k}
+            onClick={() => dispatch({ type: 'boardFilter', filter: k })}
+          >{l}</FilterChip>
+        ))}
       </div>
 
       {/* bd-edge is a wrapper OUTSIDE bd-scroll, which is why it is safe: the
@@ -250,8 +244,8 @@ export default function Board({
       <div className="bd-scroll" ref={scrollRef}><div className="bd-grid" style={{ '--bd-cols': gridCols } as React.CSSProperties}>
         {/* Sticky header — must remain a direct sibling of the .bd-row rows below. */}
         <div className="bd-row bd-head">
-          <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
-            <span className="truncate text-[12px] font-semibold text-[var(--text3)]">Person</span>
+          <div className="flex min-w-0 items-center gap-2 border-r border-[var(--gl-line)] px-3 py-2">
+            <span className="truncate text-[12px] font-semibold text-[var(--gl-sub)]">Person</span>
           </div>
           {columns.map((c, i) => (
             // .bd-ch / .bd-ch.first — the column headings. `first` only removed the
@@ -259,8 +253,8 @@ export default function Board({
             <div
               key={c.k}
               className={`px-1.5 py-2 text-center text-[10px] font-extrabold uppercase
-                tracking-[0.04em] text-[var(--text3)] ${
-                i === 0 ? '' : 'border-l border-[var(--border)]'}`}
+                tracking-[0.04em] text-[var(--gl-sub)] ${
+                i === 0 ? '' : 'border-l border-[var(--gl-line)]'}`}
             >
               {c.label}
             </div>
@@ -274,25 +268,25 @@ export default function Board({
           // this band visibly empty and you could no longer tell which team's swimlanes you
           // were looking at. Pinning the text is the same fix as the Person column, one
           // level up. inline-block so the sticky offset applies to a positionable box.
-          <div key={`team-${team}`} className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--text3)]">
+          <div key={`team-${team}`} className="border-t border-[var(--gl-line)] bg-[var(--gl-canvas)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-[var(--gl-sub)]">
             <span className="sticky left-3 inline-block">{team}</span>
           </div>,
           ...byTeam[team].map((m) => {
             const mine = cells[m.name] || {};
             const note = boardMemberNote(m);
             const who = (
-              <div className="flex min-w-0 items-center gap-2 border-r border-[var(--border)] px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2 border-r border-[var(--gl-line)] px-3 py-2">
                 <div className="flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold text-white" style={{ background: teamColor(m.team) }}>
                   {m.initials || initials2(m.name)}
                 </div>
-                <span className="truncate text-[12px] font-semibold text-[var(--text)]" title={m.name}>{m.name}</span>
+                <span className="truncate text-[12px] font-semibold text-[var(--gl-ink)]" title={m.name}>{m.name}</span>
               </div>
             );
 
             // An unexplained empty lane reads as "nothing on", when the truth may be
             // "we cannot see this person's work at all".
             if (note) {
-              return <div key={m.name} className="bd-row">{who}<div className="col-[2/-1] self-center px-3 py-1.5 text-[11px] italic text-[var(--text3)]">{note}</div></div>;
+              return <div key={m.name} className="bd-row">{who}<div className="col-[2/-1] self-center px-3 py-1.5 text-[11px] italic text-[var(--gl-sub)]">{note}</div></div>;
             }
 
             return (
@@ -308,8 +302,8 @@ export default function Board({
                   });
                   if (!list.length) {
                     return (
-                      <div key={c.k} className="min-w-0 min-h-11 border-l border-[var(--border)] p-[5px]">
-                        <div className="pt-2 text-center text-[11px] text-[var(--text3)] opacity-40">·</div>
+                      <div key={c.k} className="min-w-0 min-h-11 border-l border-[var(--gl-line)] p-[5px]">
+                        <div className="pt-2 text-center text-[11px] text-[var(--gl-sub)] opacity-40">·</div>
                       </div>
                     );
                   }
@@ -328,9 +322,9 @@ export default function Board({
                       // offset rather than a border: an outline is drawn outside the
                       // layout box and costs no space, so the 8-column grid does not
                       // reflow while a chip is being dragged over it.
-                      className={`min-h-11 min-w-0 border-l border-[var(--border)] p-[5px] ${
+                      className={`min-h-11 min-w-0 border-l border-[var(--gl-line)] p-[5px] ${
                         droppable && dropCell === cellId
-                          ? 'rounded-md bg-[rgba(79,142,247,.07)] outline outline-2 outline-offset-[-2px] outline-dashed outline-[var(--accent)]'
+                          ? 'rounded-md bg-[color-mix(in_oklab,var(--gl-link)_7%,transparent)] outline outline-2 outline-offset-[-2px] outline-dashed outline-[var(--gl-focus)]'
                           : ''}`}
                       onDragOver={droppable ? (e) => { if (dragTaskId) { e.preventDefault(); setDropCell(cellId); } } : undefined}
                       onDragLeave={droppable ? () => setDropCell((v) => (v === cellId ? null : v)) : undefined}
@@ -343,7 +337,7 @@ export default function Board({
                         if (t && iso) onReschedule!(t, iso);
                       } : undefined}
                     >
-                      <div className="mb-[3px] text-[10px] font-extrabold text-[var(--text3)]">{list.length}</div>
+                      <div className="mb-[3px] text-[10px] font-extrabold text-[var(--gl-sub)]">{list.length}</div>
                       {top.map((t) => {
                         const client = t.account || t.project || '(no client)';
                         const tip = `${client} · ${t.project || ''} · ${t.name} · due ${t.dueDate || '—'} · ${t.zohoStatus || t.status} · ${t.priority || 'no priority'}`;
@@ -351,9 +345,9 @@ export default function Board({
                           <div
                             key={t.zohoTaskId}
                             className={`mb-[3px] block truncate rounded-md border-l-[3px]
-                              bg-[var(--bg3)] px-1.5 py-[3px] text-[11px] leading-[1.25]
-                              [&>b]:font-bold [&>b]:text-[var(--text)] [&>span]:text-[var(--text3)]
-                              ${CHIP_EDGE[c.cls] ?? 'border-l-[var(--text4)]'}`}
+                              bg-[var(--gl-soft)] px-1.5 py-[3px] text-[11px] leading-[1.25]
+                              [&>b]:font-bold [&>b]:text-[var(--gl-ink)] [&>span]:text-[var(--gl-sub)]
+                              ${CHIP_EDGE[c.cls] ?? 'border-l-[var(--gl-line2)]'}`}
                             title={tip}
                             draggable={mayReschedule}
                             onDragStart={mayReschedule ? (e) => {
@@ -373,7 +367,7 @@ export default function Board({
                         <button
                           type="button"
                           aria-expanded={expanded}
-                          className="cursor-pointer border-none bg-transparent px-1 py-0.5 text-left text-[10px] font-bold text-[var(--accent)]"
+                          className="cursor-pointer border-none bg-transparent px-1 py-0.5 text-left text-[10px] font-bold text-[var(--gl-link)]"
                           onClick={() => dispatch({ type: 'toggleBoardCell', key })}
                         >
                           {expanded ? '▲ less' : `+${list.length - TOP_N} more`}
@@ -387,7 +381,7 @@ export default function Board({
           }),
         ])}
 
-        <div className="border-t border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--text3)]">
+        <div className="border-t border-[var(--gl-line)] bg-[var(--gl-canvas)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--gl-sub)]">
           Read-only — a mirror of Zoho Projects, not a second place to update work.
           Columns come from each task&apos;s Zoho <b>due date</b> (there is no separate plan yet);
           {' '}<b>Urgent</b> holds High-priority work with no near date. One person can own a task

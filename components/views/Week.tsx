@@ -21,18 +21,18 @@
 // status too, so the day view was always the accessible path to the same tasks.
 
 import { TaskRow, ttCols } from '../TaskTable';
-import { CountPill, Spacer, Avatar } from '@/components/ui/layout';
-import { ActionButton } from '@/components/ui/action';
+import { Avatar } from '@/components/ui/layout';
 import { useStore } from '@/lib/store';
+import { PageHead } from '@/components/ui/glass';
 import { avatarProps, parseDate, progColor, todayDate } from '@/lib/format';
 import { weekWorkingSet } from '@/lib/tasks';
 import type { Task } from '@/lib/types';
 
 const COLS = [
-  { key: 'open',       label: 'Open',        color: 'var(--accent)' },
-  { key: 'inprogress', label: 'In Progress', color: 'var(--yellow)' },
-  { key: 'review',     label: 'In Review',   color: 'var(--purple)' },
-  { key: 'done',       label: 'Done',        color: 'var(--green)' },
+  { key: 'open',       label: 'Open',        color: 'var(--gl-acc)' },
+  { key: 'inprogress', label: 'In Progress', color: 'var(--gl-amber)' },
+  { key: 'review',     label: 'In Review',   color: 'var(--gl-purple)' },
+  { key: 'done',       label: 'Done',        color: 'var(--gl-green)' },
 ];
 
 export default function Week({
@@ -48,23 +48,35 @@ export default function Week({
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-2.5">
-        <h2 className="text-[15px] font-semibold text-[var(--text)]">This Week</h2>
-        <CountPill>{tasks.length}</CountPill>
-        <Spacer />
-        <div className="flex gap-1">
-          <ActionButton
-            look={state.weekViewMode === 'kanban' ? 'primary' : 'default'}
-            className="px-2.5 py-1 text-[11px]"
-            onClick={() => dispatch({ type: 'weekView', mode: 'kanban' })}
-          >Kanban</ActionButton>
-          <ActionButton
-            look={state.weekViewMode === 'day' ? 'primary' : 'default'}
-            className="px-2.5 py-1 text-[11px]"
-            onClick={() => dispatch({ type: 'weekView', mode: 'day' })}
-          >Day View</ActionButton>
+      <PageHead title="This Week" count={`${tasks.length} in view`}>
+        {/* A segmented pair, not two independent buttons: they are one choice, so they
+            share an edge and carry role="group" - spec section 7. */}
+        <div
+          role="group"
+          aria-label="Week layout"
+          className="mb-1 flex gap-1 rounded-full border border-[var(--gl-line)]
+            bg-[var(--gl-nav-bg)] p-1 gl-blur"
+        >
+          {([['kanban', 'Kanban'], ['day', 'Day view']] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={state.weekViewMode === mode}
+              onClick={() => dispatch({ type: 'weekView', mode })}
+              className={`min-h-11 cursor-pointer appearance-none rounded-full border-0 px-4
+                text-[13px] transition-colors ${
+                state.weekViewMode === mode
+                  ? 'bg-[var(--gl-pill-bg)] font-semibold text-[var(--gl-pill-fg)]'
+                  : 'bg-transparent font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      </div>
+      </PageHead>
+
+      <div className="mb-4" />
 
       {state.weekViewMode === 'day'
         ? <DayView tasks={tasks} onOpen={onOpen} />
@@ -82,7 +94,7 @@ function Kanban({
 
   return (
     <>
-      <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 8 }}>
+      <div style={{ fontSize: 11, color: 'var(--gl-sub)', marginBottom: 8 }}>
         Your week grouped by status. Change a status in Zoho Projects; open a card here for its details.
       </div>
       <div className="grid grid-cols-4 items-start gap-3">
@@ -90,16 +102,16 @@ function Kanban({
           const colTasks = tasks.filter((t) => t.status === col.key || (!t.status && col.key === 'open'));
           return (
             <div key={col.key} className="min-h-[180px] overflow-hidden rounded-[var(--radius2)]
-              border border-[var(--border)] bg-[var(--bg2)]">
+              border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur">
               {/* The 3px top edge is the column's status colour, which is data. */}
               <div
                 style={{ borderTop: `3px solid ${col.color}` }}
-                className="flex items-center gap-1.5 border-b border-[var(--border)]
+                className="flex items-center gap-1.5 border-b border-[var(--gl-line)]
                   px-3 py-2.5 text-[12px] font-semibold"
               >
                 {col.label}
-                <span className="ml-auto rounded-lg bg-[var(--bg4)] px-1.5 py-px
-                  text-[11px] text-[var(--text3)]">{colTasks.length}</span>
+                <span className="ml-auto rounded-lg bg-[var(--gl-soft)] px-1.5 py-px
+                  text-[11px] text-[var(--gl-sub)]">{colTasks.length}</span>
               </div>
               <div className="flex min-h-[60px] flex-col gap-1.5 p-2">
                 {colTasks.length ? colTasks.map((t) => {
@@ -115,26 +127,26 @@ function Kanban({
                       // effect, because the two properties do not conflict and both
                       // would have applied. See the note in globals.css.
                       className="cursor-pointer rounded-[var(--radius)] border
-                        border-[var(--border)] bg-[var(--bg3)] px-3 py-2.5
+                        border-[var(--gl-line)] bg-[var(--gl-soft)] px-3 py-2.5
                         transition-all duration-150 hover:-translate-y-px
-                        hover:bg-[var(--bg4)] hover:shadow-[var(--shadow)]"
+                        hover:bg-[var(--gl-soft)] hover:shadow-[var(--gl-shadow)]"
                     >
-                      <div className="mb-1.5 text-[12px] font-medium leading-[1.4] text-[var(--text)]">
+                      <div className="mb-1.5 text-[12px] font-medium leading-[1.4] text-[var(--gl-ink)]">
                         {t.name}
                       </div>
                       <div className="flex flex-wrap items-center gap-[5px]">
                         <Avatar initials={initials} style={style} />
-                        <span className="max-w-[90px] truncate text-[10px] text-[var(--text3)]">
+                        <span className="max-w-[90px] truncate text-[10px] text-[var(--gl-sub)]">
                           {t.account || ''}
                         </span>
                         {/* flex-1 AND w-9: .prog-bar carried flex:1 while the call site
                             set width:36, so 36px is the basis and flex-grow expands it
                             to fill the row. Keeping only the width leaves a stub bar. */}
-                        <div className="h-1 w-9 flex-1 overflow-hidden rounded-sm bg-[var(--bg4)]">
+                        <div className="h-1 w-9 flex-1 overflow-hidden rounded-sm bg-[var(--gl-soft)]">
                           <div className="h-full rounded-sm"
                             style={{ width: `${t.progress}%`, background: progColor(t.progress) }} />
                         </div>
-                        <span className="text-[10px] text-[var(--text3)]">{t.progress}%</span>
+                        <span className="text-[10px] text-[var(--gl-sub)]">{t.progress}%</span>
                       </div>
                     </div>
                   );
@@ -144,7 +156,7 @@ function Kanban({
                   <div
                     id={`dz-${col.key}`}
                     className="rounded-[var(--radius)] border-2 border-dashed
-                      border-[var(--border2)] p-[14px] text-center text-[11px] text-[var(--text3)]"
+                      border-[var(--gl-line2)] p-[14px] text-center text-[11px] text-[var(--gl-sub)]"
                   >
                     —
                   </div>
@@ -191,34 +203,34 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
     <>
       {days.map((day) => (
         <div key={day.label} className="mb-4">
-          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--border)] pb-[5px] pt-[7px]">
+          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--gl-line)] pb-[5px] pt-[7px]">
             {/* .day-view-hdr.today recoloured only the label, so the branch lives on
                 the label rather than the row. */}
             <span className={`flex-1 text-[13px] font-bold ${
-              day.isToday ? 'text-[var(--accent)]' : 'text-[var(--text2)]'}`}>
+              day.isToday ? 'text-[var(--gl-link)]' : 'text-[var(--gl-sub)]'}`}>
               {day.label}
             </span>
             <DayCount>{day.tasks.length}</DayCount>
           </div>
           {day.tasks.length ? (
-            <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
+            <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur">
               <div>{day.tasks.map((t) => <TaskRow key={t.zohoTaskId} t={t} layout={layout} onOpen={onOpen} />)}</div>
             </div>
           ) : (
-            <div className="py-1.5 text-[12px] italic text-[var(--text3)]">No tasks scheduled</div>
+            <div className="py-1.5 text-[12px] italic text-[var(--gl-sub)]">No tasks scheduled</div>
           )}
         </div>
       ))}
 
       {noDue.length > 0 && (
         <div className="mb-4">
-          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--border)] pb-[5px] pt-[7px]">
-            <span className="flex-1 text-[13px] font-bold text-[var(--text2)]">
+          <div className="mb-2 flex items-center gap-2.5 border-b-2 border-[var(--gl-line)] pb-[5px] pt-[7px]">
+            <span className="flex-1 text-[13px] font-bold text-[var(--gl-sub)]">
               No Due Date (In Progress)
             </span>
             <DayCount>{noDue.length}</DayCount>
           </div>
-          <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
+          <div className="overflow-hidden rounded-[var(--radius2)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur">
             <div>{noDue.map((t) => <TaskRow key={t.zohoTaskId} t={t} layout={layout} onOpen={onOpen} />)}</div>
           </div>
         </div>
@@ -231,8 +243,8 @@ function DayView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: string) => voi
  *  CountPill, which is why it is not that. */
 function DayCount({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
-      px-[7px] py-px text-[11px] text-[var(--text3)]">
+    <span className="rounded-[10px] border border-[var(--gl-line)] bg-[var(--gl-soft)]
+      px-[7px] py-px text-[11px] text-[var(--gl-sub)]">
       {children}
     </span>
   );

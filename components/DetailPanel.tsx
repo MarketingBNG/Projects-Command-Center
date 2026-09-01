@@ -14,7 +14,8 @@
 
 import { useEffect, useState } from 'react';
 import { ActionButton } from '@/components/ui/action';
-import { CloseX } from './SettingsPanel';
+import { STATUS_TONE, duePillFor } from '@/components/ui/glass';
+import { useNowMinute } from '@/lib/use-now';
 import { motion, useReducedMotion } from 'motion/react';
 import { MOVE, when } from '@/lib/motion';
 import { decodeEntities, normStat, progColor, statLabel } from '@/lib/format';
@@ -130,6 +131,10 @@ export default function DetailPanel({
     return () => { cancelled = true; };
   }, [task]);
 
+  // ABOVE the early return: a hook after a conditional return is called in a different
+  // order on the render where `task` is null, which is what rules-of-hooks catches.
+  const now = useNowMinute();
+
   // The closed state must still render the element with its id and WITHOUT .open:
   // AppShell's poll guard asks document.getElementById('detail-panel')?.classList
   // .contains('open'), so removing the node entirely would make "is a panel open?"
@@ -140,6 +145,9 @@ export default function DetailPanel({
   // own task, which the server has never permitted — so these inputs rendered enabled
   // for a member and the save 403'd. Members are read-only here, as the hierarchy says.
   const canEdit = canWrite(user.role);
+  // For the header subline. From the shared minute clock, not Date.now() in the body -
+  // see lib/use-now.ts.
+  const headDue = duePillFor(task, now);
   const zohoUrl = safeZohoUrl(task.zohoUrl);
   const crm = safeZohoUrl(crmUrl);
   const isUrgent = String(task.priority || '').toLowerCase() === 'high';
@@ -200,37 +208,60 @@ export default function DetailPanel({
     // static layout would have put it.
     <motion.div
       id="detail-panel"
-      className="open flex flex-col overflow-hidden
-        border-l border-[var(--border)] bg-[var(--bg2)]"
+      // A FLOATING CARD, not a flush-edged column. The prototype detaches the flyout
+      // from the viewport edge and gives it the same 24px radius and shadow as the rail,
+      // so it reads as a thing laid over the page rather than a second pane bolted to it.
+      // The margins are the prototype's: tight to the content on the left, generous on
+      // the right so the shadow has somewhere to fall.
+      className="open my-1 mb-6 ml-2 mr-7 flex flex-col overflow-hidden rounded-[24px]
+        border border-[var(--gl-line)] bg-[var(--gl-card)] shadow-[var(--gl-shadow)] gl-blur"
       initial={still ? false : { width: 0, x: 24, opacity: 0 }}
       animate={{ width: 400, minWidth: 400, x: 0, opacity: 1 }}
       transition={when(still, MOVE)}
     >
-      <div className="flex items-start gap-2 border-b border-[var(--border)] px-[18px] py-[14px]">
-        <div className="flex-1 text-[14px] font-semibold leading-[1.4] text-[var(--text)]" id="dp-title">
-          {task.name || 'Task'}
+      <div className="flex items-start gap-2.5 border-b border-[var(--gl-line)] px-5 pb-3.5 pt-[18px]">
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold leading-[1.4] text-[var(--gl-ink)]" id="dp-title">
+            {task.name || 'Task'}
+          </div>
+          {/* Client and due date, in the header. Both were buried in the meta grid
+              below; they are the two facts that say WHICH task this is, so they belong
+              beside its name rather than four tiles down. */}
+          <div className="mt-[3px] truncate text-[12px] text-[var(--gl-sub)]">
+            {[task.account, headDue.text].filter(Boolean).join(' · ')}
+          </div>
         </div>
-        <CloseX onClick={onClose} />
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close the task details"
+          className="grid size-11 shrink-0 cursor-pointer appearance-none place-items-center
+            rounded-full border-0 bg-transparent p-0 text-[var(--gl-sub)]
+            hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]"
+        >
+          <span aria-hidden className="grid size-[30px] place-items-center rounded-full
+            border border-[var(--gl-line)] text-[12px]">✕</span>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-[18px] py-[14px]">
+      <div className="flex-1 overflow-y-auto px-5 pb-2 pt-[18px]">
         {/* Zoho has moved since the last sweep. Shown, never auto-applied — see the
             note in the effect above. */}
         {drift.length > 0 && (
-          <div className="mb-[14px] rounded-[6px] border border-[var(--yellow)] bg-[var(--yellow)]/10 px-[12px] py-[10px]">
-            <div className="mb-[6px] text-[11px] font-semibold uppercase tracking-wide text-[var(--yellow)]">
+          <div className="mb-[14px] rounded-[6px] border border-[var(--gl-amber)] bg-[var(--gl-amber)]/10 px-[12px] py-[10px]">
+            <div className="mb-[6px] text-[11px] font-semibold uppercase tracking-wide text-[var(--gl-amber)]">
               Changed in Zoho since this board loaded
             </div>
             {drift.map((d) => (
-              <div key={d.l} className="text-[12px] leading-[1.6] text-[var(--text2)]">
+              <div key={d.l} className="text-[12px] leading-[1.6] text-[var(--gl-sub)]">
                 {d.l}: <span className="line-through opacity-60">{d.was}</span>{' '}
-                <span className="font-semibold text-[var(--text)]">{d.now}</span>
+                <span className="font-semibold text-[var(--gl-ink)]">{d.now}</span>
               </div>
             ))}
             {canEdit && (
               <button
                 type="button"
-                className="mt-[8px] text-[11px] font-semibold text-[var(--accent)] underline"
+                className="mt-[8px] text-[11px] font-semibold text-[var(--gl-link)] underline"
                 onClick={() => {
                   if (live) {
                     setProgress(live.progress);
@@ -250,28 +281,28 @@ export default function DetailPanel({
           </div>
         )}
         {liveNote && (
-          <div className="mb-[14px] rounded-[6px] border border-[var(--border)] px-[12px] py-[10px]
-            text-[12px] leading-[1.5] text-[var(--text2)]">
+          <div className="mb-[14px] rounded-[6px] border border-[var(--gl-line)] px-[12px] py-[10px]
+            text-[12px] leading-[1.5] text-[var(--gl-sub)]">
             {liveNote}
           </div>
         )}
         <div className="mb-[18px]">
           <DpH4>Details</DpH4>
-          <div className="grid grid-cols-2 gap-1.5" id="dp-meta">
+          <div className="grid grid-cols-2 gap-2" id="dp-meta">
             {/* Read-only, and now LOOKS read-only. These six tiles were drawn with
-                `border border-[var(--border)] bg-[var(--bg3)]` — byte-for-byte the
+                `border border-[var(--gl-line)] bg-[var(--gl-soft)]` — byte-for-byte the
                 styling of #dp-due and #dp-notes, the two fields in this panel that
                 genuinely are editable. Six text labels wearing a text input's clothes
                 invite a click that does nothing. Same tokens, different shape: no
                 border, a flat inset panel and a rule down the left, so the editable
                 fields below are the only bordered boxes in the flyout. */}
             {meta.map((i) => (
-              <div key={i.l} className="rounded-r-[var(--radius)] border-l-2
-                border-[var(--border)] bg-[var(--bg)]/40 px-2.5 py-2">
-                <div className="mb-0.5 text-[10px] text-[var(--text3)]">{i.l}</div>
-                <div className="text-[13px] font-medium text-[var(--text)]">
+              <div key={i.l} className="min-w-0 rounded-r-xl border-l-2
+                border-[var(--gl-line2)] bg-[var(--gl-soft)] px-3 py-2">
+                <div className="mb-0.5 text-[12px] text-[var(--gl-sub)]">{i.l}</div>
+                <div className="text-[13px] font-medium text-[var(--gl-ink)]">
                   {i.link
-                    ? <a href={i.link} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)] no-underline">{i.v} ↗</a>
+                    ? <a href={i.link} target="_blank" rel="noopener noreferrer" className="text-[var(--gl-link)] no-underline">{i.v} ↗</a>
                     : i.v}
                 </div>
               </div>
@@ -287,11 +318,11 @@ export default function DetailPanel({
         <div className="mb-[18px]">
           <DpH4>Due Date</DpH4>
           <input
-            type="date" className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none px-2.5 py-[7px] text-[13px] [&>option]:bg-[var(--bg3)]" id="dp-due" value={dueDate} disabled={!canEdit}
+            type="date" className="w-full rounded-xl border border-[var(--gl-line2)] bg-[var(--gl-soft)] px-3 py-2.5 text-[13px] text-[var(--gl-ink)] focus:border-[var(--gl-acc)] focus:outline-none" id="dp-due" value={dueDate} disabled={!canEdit}
             onChange={(e) => setDueDate(e.target.value)}
           />
           {!dueDate && (
-            <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+            <div style={{ fontSize: 11, color: 'var(--gl-sub)', marginTop: 4 }}>
               No due date — this task sits in the board&apos;s No Date column.
             </div>
           )}
@@ -299,15 +330,17 @@ export default function DetailPanel({
 
         <div className="mb-[18px]">
           <DpH4>Progress</DpH4>
-          {/* accent-[var(--accent)] replaces `.prog-edit input[type=range]{accent-color}`.
-              accent-color is what tints the native range track and thumb; without it the
-              slider reverts to the browser's blue, which is close enough to --accent to
-              look almost right and be wrong. */}
-          <div className="flex items-center gap-2 rounded-[var(--radius)] border
-            border-[var(--border)] bg-[var(--bg3)] px-3 py-2">
+          {/* The slider's track and thumb are drawn in app/globals.css, not here.
+              accent-color — which is what this used, and what the legacy
+              `.prog-edit input[type=range]` rule used before it — is not sufficient
+              against a pale accent: the browser picks the unfilled track itself and
+              contrasts it against the accent, which turned the whole bar near-black on
+              the light theme. See the note on the rule. */}
+          <div className="flex items-center gap-3 rounded-xl border
+            border-[var(--gl-line2)] bg-[var(--gl-soft)] px-3.5 py-2.5">
             <input
               type="range" id="dp-slider" min={0} max={100} step={5}
-              className="flex-1 accent-[var(--accent)]"
+              className="flex-1"
               value={progress} disabled={!canEdit}
               onChange={(e) => setProgress(Number(e.target.value))}
             />
@@ -353,17 +386,25 @@ export default function DetailPanel({
                 dropdown until that write is probed, or the silent no-op returns. */}
         <div className="mb-[18px]">
           <DpH4>Status</DpH4>
-          <select
-            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] px-2.5 py-[7px] text-[13px] opacity-70 [&>option]:bg-[var(--bg3)]" id="dp-status" value={status} disabled
-            aria-readonly="true"
+          {/* NOT a disabled <select>, which is what this was. A disabled dropdown is a
+              control that looks operable, cannot be focused, and announces nothing — and
+              here it never was a control: the note above explains that the write is
+              unverified and the field is deliberately read-only. So it renders as what it
+              actually is, a value, and the sentence below says where to change it.
+              statLabel is the shared spelling of these five, not a second copy. */}
+          {/* A PILL, not a bordered box. The bordered box was the shape of the two
+              fields above it that genuinely are editable, and this one is deliberately
+              read-only - see the note above. The pill matches the status chips on every
+              task row instead, which is what it actually is. */}
+          <div
+            id="dp-status"
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--gl-soft)]
+              px-3.5 py-[7px] text-[12.5px] font-medium text-[var(--gl-sub)]"
           >
-            <option value="open">Open</option>
-            <option value="inprogress">In Progress</option>
-            <option value="review">In Review</option>
-            <option value="blocked">Blocked</option>
-            <option value="done">Done</option>
-          </select>
-          <div className="mt-1 text-[11px] leading-[1.5] text-[var(--text3)]">
+            <span className="size-2 rounded-full" style={{ background: STATUS_TONE[status] ?? 'var(--gl-mut)' }} />
+            {statLabel(status)}
+          </div>
+          <div className="mt-1 text-[12px] leading-[1.5] text-[var(--gl-sub)]">
             Status is read-only here — change it in Zoho Projects (↗ Open in Zoho). This
             portal has fifteen statuses and Zoho identifies them by id, not by name.
           </div>
@@ -372,7 +413,7 @@ export default function DetailPanel({
         <div className="mb-[18px]">
           <DpH4>Notes</DpH4>
           <textarea
-            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none min-h-[70px] resize-y px-2.5 py-2 text-[12px] transition-[border-color] duration-150" id="dp-notes" value={notes} disabled={!canEdit}
+            className="w-full rounded-xl border border-[var(--gl-line2)] bg-[var(--gl-soft)] px-3 py-2.5 text-[13px] text-[var(--gl-ink)] focus:border-[var(--gl-acc)] focus:outline-none min-h-[70px] resize-y" id="dp-notes" value={notes} disabled={!canEdit}
             onChange={(e) => setNotes(e.target.value)}
           />
         </div>
@@ -381,18 +422,18 @@ export default function DetailPanel({
           <DpH4>Comments <span id="dp-cmt-count">{comments ? comments.length : '…'}</span></DpH4>
           <div id="dp-comments">
             {commentsError
-              ? <div style={{ fontSize: 12, color: 'var(--text3)' }}>{commentsError}</div>
+              ? <div style={{ fontSize: 12, color: 'var(--gl-sub)' }}>{commentsError}</div>
               : comments === null
-                ? <div style={{ fontSize: 12, color: 'var(--text3)' }}>Loading…</div>
+                ? <div style={{ fontSize: 12, color: 'var(--gl-sub)' }}>Loading…</div>
                 : comments.length
                   ? comments.map((c, i) => (
-                      <div key={i} className="mb-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg3)] p-2.5">
-                        <div className="mb-0.5 text-[11px] font-semibold text-[var(--accent)]">{c.added_by || c.author || '?'}</div>
-                        <div className="text-[12px] leading-[1.5] text-[var(--text2)]">{c.content || c.notes || ''}</div>
-                        <div className="mt-0.5 text-[10px] text-[var(--text3)]">{c.created_time || ''}</div>
+                      <div key={i} className="mb-1.5 rounded-[var(--radius)] border border-[var(--gl-line)] bg-[var(--gl-soft)] p-2.5">
+                        <div className="mb-0.5 text-[11px] font-semibold text-[var(--gl-link)]">{c.added_by || c.author || '?'}</div>
+                        <div className="text-[12px] leading-[1.5] text-[var(--gl-sub)]">{c.content || c.notes || ''}</div>
+                        <div className="mt-0.5 text-[10px] text-[var(--gl-sub)]">{c.created_time || ''}</div>
                       </div>
                     ))
-                  : <div style={{ fontSize: 12, color: 'var(--text3)' }}>No comments yet</div>}
+                  : <div style={{ fontSize: 12, color: 'var(--gl-sub)' }}>No comments yet</div>}
           </div>
         </div>
 
@@ -404,12 +445,12 @@ export default function DetailPanel({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5 border-t border-[var(--border)] px-[18px] py-3" id="dp-actions">
+      <div className="flex flex-wrap gap-2 border-t border-[var(--gl-line)] px-[18px] py-3.5" id="dp-actions">
         {/* Greyed-out inputs with no explanation read as a bug. Say why, and point at
             the place the person genuinely can act — they have their own Zoho login and
             their own rights there; it is only this dashboard that is a viewer. */}
         {!canEdit && (
-          <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5, width: '100%' }}>
+          <div style={{ fontSize: 11, color: 'var(--gl-sub)', lineHeight: 1.5, width: '100%' }}>
             Read-only view. Update this task in Zoho Projects — use ↗ Open in Zoho.
           </div>
         )}
@@ -442,7 +483,7 @@ export default function DetailPanel({
 /** .dp-sec h4 — the small uppercase heading above each section of the flyout. */
 function DpH4({ children }: { children: React.ReactNode }) {
   return (
-    <h4 className="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text3)]">
+    <h4 className="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--gl-sub)]">
       {children}
     </h4>
   );

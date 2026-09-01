@@ -120,17 +120,17 @@ function PillarCard({ label, k, value, meta }: {
 }) {
   const na = value === null || value === undefined;
   return (
-    <div className="rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)] p-3">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text3)]">
+    <div className="rounded-[var(--radius2)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur p-3">
+      <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--gl-sub)]">
         {label}
       </div>
       {na ? (
         <>
-          <div className="text-2xl font-bold text-[var(--text3)]">—</div>
-          <div className="mt-1 text-[11px] leading-snug text-[var(--text3)]">{whyNull(k, meta)}</div>
+          <div className="text-2xl font-bold text-[var(--gl-sub)]">—</div>
+          <div className="mt-1 text-[11px] leading-snug text-[var(--gl-sub)]">{whyNull(k, meta)}</div>
         </>
       ) : (
-        <div className="text-2xl font-bold text-[var(--text)]">{value}%</div>
+        <div className="text-2xl font-bold text-[var(--gl-ink)]">{value}%</div>
       )}
     </div>
   );
@@ -245,7 +245,7 @@ export default function Scorecard({
         />
       ) : (
         <div className="max-h-[68vh] overflow-y-auto">
-          <div className="mb-3 flex items-center gap-2 text-[13px] text-[var(--text2)]">
+          <div className="mb-3 flex items-center gap-2 text-[13px] text-[var(--gl-sub)]">
             <span>{isMe ? 'You' : target}</span>
             <span className="ml-auto flex gap-1">
               {[7, 30, 90].map((d) => (
@@ -255,8 +255,8 @@ export default function Scorecard({
                   onClick={() => setDays(d)}
                   className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
                     days === d
-                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                      : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)]'}`}
+                      ? 'border-[var(--gl-acc)] bg-[var(--gl-pill-bg)] text-[var(--gl-pill-fg)]'
+                      : 'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur text-[var(--gl-sub)]'}`}
                 >
                   {d}d
                 </button>
@@ -265,21 +265,21 @@ export default function Scorecard({
           </div>
 
           {loading ? (
-            <div className="py-4 text-[13px] text-[var(--text3)]">Loading…</div>
+            <div className="py-4 text-[13px] text-[var(--gl-sub)]">Loading…</div>
           ) : err ? (
-            <div className="py-4 text-[13px] text-[var(--red)]">{err}</div>
+            <div className="py-4 text-[13px] text-[var(--gl-red)]">{err}</div>
           ) : (
             <>
               {/* The integrity score, with its own arithmetic beneath it. Not decoration:
                   a score whose derivation is hidden is a score nobody accepts. */}
-              <div className="mb-2 rounded-[var(--radius2)] border border-[var(--border)]
-                bg-[var(--bg2)] p-3">
+              <div className="mb-2 rounded-[var(--radius2)] border border-[var(--gl-line)]
+                bg-[var(--gl-card)] gl-blur p-3">
                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em]
-                  text-[var(--text3)]">Integrity</div>
-                <div className="text-3xl font-bold text-[var(--text)]">
+                  text-[var(--gl-sub)]">Integrity</div>
+                <div className="text-3xl font-bold text-[var(--gl-ink)]">
                   {pillars.integrityScore ?? '—'}
                 </div>
-                <div className="mt-1 text-[11px] leading-snug text-[var(--text3)]">
+                <div className="mt-1 text-[11px] leading-snug text-[var(--gl-sub)]">
                   {integrityWhy(pillars)}
                 </div>
               </div>
@@ -292,21 +292,21 @@ export default function Scorecard({
                 <PillarCard label="Time coverage" k="timesheetCoveragePct" value={pillars.timesheetCoveragePct} meta={meta} />
               </div>
 
-              <div className="mt-3 text-[12px] text-[var(--text3)]">
+              <div className="mt-3 text-[12px] text-[var(--gl-sub)]">
                 Finished {meta.closed_total || 0} · {Math.round((pillars.minutesLogged || 0) / 6) / 10}h logged
                 · {meta.working_days || 0} working days
               </div>
 
               {banners.map((b) => (
-                <div key={b} className="mt-2 border-l-2 border-[var(--accent)] bg-[var(--bg2)]
-                  py-1.5 pl-2.5 text-[12px] leading-snug text-[var(--text2)]">
+                <div key={b} className="mt-2 border-l-2 border-[var(--gl-acc)] bg-[var(--gl-card)] gl-blur
+                  py-1.5 pl-2.5 text-[12px] leading-snug text-[var(--gl-sub)]">
                   {b}
                 </div>
               ))}
 
               {needs.length > 0 && isMe && !flagsFailed && (
-                <div className="mt-2 border-l-2 border-[var(--accent)] bg-[var(--bg2)] py-1.5
-                  pl-2.5 text-[12px] leading-snug text-[var(--text2)]">
+                <div className="mt-2 border-l-2 border-[var(--gl-acc)] bg-[var(--gl-card)] gl-blur py-1.5
+                  pl-2.5 text-[12px] leading-snug text-[var(--gl-sub)]">
                   <b>{needs.length} date change{needs.length === 1 ? '' : 's'} need
                   {needs.length === 1 ? 's' : ''} a reason.</b>{' '}
                   Saying why costs almost nothing on your score — leaving it unexplained costs a lot more.
@@ -314,24 +314,24 @@ export default function Scorecard({
               )}
 
               <div className="mb-2 mt-4 text-[12px] font-bold uppercase tracking-[0.05em]
-                text-[var(--text3)]">
+                text-[var(--gl-sub)]">
                 Open flags{truncated ? ' (showing the most recent)' : ''}
               </div>
 
               {open.length ? open.slice(0, 25).map((e) => (
-                <div key={e.id} className="flex items-center gap-2 border-b border-[var(--border)] py-2">
+                <div key={e.id} className="flex items-center gap-2 border-b border-[var(--gl-line)] py-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 overflow-hidden text-ellipsis
-                      whitespace-nowrap text-[13px] text-[var(--text)]">
+                      whitespace-nowrap text-[13px] text-[var(--gl-ink)]">
                       <span className={`shrink-0 rounded px-1.5 py-px text-[10px] font-bold ${
-                        e.severity === 'breach' ? 'bg-[rgba(239,68,68,.15)] text-[var(--red)]'
-                          : e.severity === 'warn' ? 'bg-[rgba(245,158,11,.15)] text-[var(--yellow)]'
-                            : 'bg-[var(--bg3)] text-[var(--text3)]'}`}>
+                        e.severity === 'breach' ? 'bg-[color-mix(in_oklab,var(--gl-red)_15%,transparent)] text-[var(--gl-red)]'
+                          : e.severity === 'warn' ? 'bg-[color-mix(in_oklab,var(--gl-amber)_15%,transparent)] text-[var(--gl-amber)]'
+                            : 'bg-[var(--gl-soft)] text-[var(--gl-sub)]'}`}>
                         {FLAG_LABELS[e.eventType] || e.eventType}
                       </span>
                       {e.taskName || 'Task'}
                     </div>
-                    <div className="text-[11px] text-[var(--text3)]">
+                    <div className="text-[11px] text-[var(--gl-sub)]">
                       {e.projectName || ''}
                       {e.eventType === 'date_shift' && e.oldValue ? ` · ${e.oldValue} → ${e.newValue || ''}` : ''}
                       {e.reasonGivenAt ? ' · explained ✓' : ''}
@@ -345,17 +345,17 @@ export default function Scorecard({
                 </div>
               )) : flagsFailed ? (
                 // Rule 3, in the one place it matters.
-                <div className="border-l-2 border-[var(--orange)] bg-[var(--bg2)] py-1.5 pl-2.5
-                  text-[12px] leading-snug text-[var(--text2)]">
+                <div className="border-l-2 border-[var(--gl-orange)] bg-[var(--gl-card)] gl-blur py-1.5 pl-2.5
+                  text-[12px] leading-snug text-[var(--gl-sub)]">
                   ⚠ The flags could not be loaded just now, so this list is incomplete. It does{' '}
                   <b>not</b> mean there are none — try again shortly.
                 </div>
               ) : (
-                <div className="py-2 text-[13px] text-[var(--text3)]">No open flags.</div>
+                <div className="py-2 text-[13px] text-[var(--gl-sub)]">No open flags.</div>
               )}
 
-              <div className="mt-3 border-l-2 border-[var(--text4)] bg-[var(--bg2)] py-1.5 pl-2.5
-                text-[12px] text-[var(--text3)]">
+              <div className="mt-3 border-l-2 border-[var(--gl-line2)] bg-[var(--gl-card)] gl-blur py-1.5 pl-2.5
+                text-[12px] text-[var(--gl-sub)]">
                 A dash (—) means we could not work that number out yet. It is not a zero.
               </div>
             </>
@@ -419,9 +419,9 @@ function ExplainForm({
 
   return (
     <div>
-      <div className="mb-2 text-[13px] font-semibold text-[var(--text)]">Why did this move?</div>
+      <div className="mb-2 text-[13px] font-semibold text-[var(--gl-ink)]">Why did this move?</div>
       {codesFailed ? (
-        <div className="py-2 text-[13px] text-[var(--red)]">Could not load the reasons.</div>
+        <div className="py-2 text-[13px] text-[var(--gl-red)]">Could not load the reasons.</div>
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {Object.entries(codes).map(([k, label]) => (
@@ -432,8 +432,8 @@ function ExplainForm({
               onClick={() => setCode(k)}
               className={`rounded-md border px-2 py-1 text-[12px] font-semibold ${
                 code === k
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                  : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)]'}`}
+                  ? 'border-[var(--gl-acc)] bg-[var(--gl-pill-bg)] text-[var(--gl-pill-fg)]'
+                  : 'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur text-[var(--gl-sub)]'}`}
             >
               {label}
             </button>
@@ -444,17 +444,17 @@ function ExplainForm({
         value={text}
         onChange={(e) => setText(e.target.value.slice(0, 500))}
         placeholder="Anything worth adding (optional — required if you pick Other)"
-        className="mt-2 h-20 w-full rounded-md border border-[var(--border)] bg-[var(--bg2)]
-          p-2 text-[13px] text-[var(--text)]"
+        className="mt-2 h-20 w-full rounded-md border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur
+          p-2 text-[13px] text-[var(--gl-ink)]"
       />
       {/* The sentence that makes the mechanism work. Someone who does not know an explanation
           is cheaper than silence has no reason to type one. */}
-      <div className="mt-2 border-l-2 border-[var(--accent)] bg-[var(--bg2)] py-1.5 pl-2.5
-        text-[12px] leading-snug text-[var(--text2)]">
+      <div className="mt-2 border-l-2 border-[var(--gl-acc)] bg-[var(--gl-card)] gl-blur py-1.5 pl-2.5
+        text-[12px] leading-snug text-[var(--gl-sub)]">
         An explained change is treated as honest re-planning. This is not a penalty — leaving it
         unexplained is what costs you.
       </div>
-      <div className="mt-3 flex justify-end gap-2 border-t border-[var(--border)] pt-3">
+      <div className="mt-3 flex justify-end gap-2 border-t border-[var(--gl-line)] pt-3">
         <button type="button" className="btn" onClick={onBack}>Back</button>
         <button type="button" className="btn primary" onClick={save} disabled={busy}>
           {busy ? 'Saving…' : 'Save'}

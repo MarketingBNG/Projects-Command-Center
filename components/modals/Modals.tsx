@@ -123,17 +123,17 @@ export function TaskModal({
             dropdown of that length is unusable. Nothing is pre-selected and nothing
             is guessed — putting a task in the wrong client's project is worse than
             asking. */}
-        <Field label={<>Project {chosen ? '' : <span className="text-[var(--red)]">*</span>}</>}>
+        <Field label={<>Project {chosen ? '' : <span className="text-[var(--gl-red)]">*</span>}</>}>
           {chosen ? (
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
-              background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+              background: 'var(--gl-card)', border: '1px solid var(--gl-line)', borderRadius: 'var(--radius)',
             }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 12, color: 'var(--gl-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {chosen.n}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                <div style={{ fontSize: 11, color: 'var(--gl-sub)' }}>
                   {chosen.c || 'no client on record'}{chosen.a ? ' · archived' : ''}
                 </div>
               </div>
@@ -149,10 +149,10 @@ export function TaskModal({
               {projQuery.trim() && (
                 <div style={{
                   marginTop: 6, maxHeight: 168, overflowY: 'auto',
-                  border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--bg2)',
+                  border: '1px solid var(--gl-line)', borderRadius: 'var(--radius)', background: 'var(--gl-card)',
                 }}>
                   {matches.length === 0 ? (
-                    <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--text3)' }}>
+                    <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--gl-sub)' }}>
                       No project matches that. Try the client name.
                     </div>
                   ) : (
@@ -161,12 +161,12 @@ export function TaskModal({
                         <div
                           key={id}
                           onClick={() => setForm((f) => ({ ...f, projectId: id }))}
-                          style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
+                          style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid var(--gl-line)' }}
                         >
-                          <div style={{ fontSize: 12, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontSize: 12, color: 'var(--gl-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {row.n}
                           </div>
-                          <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                          <div style={{ fontSize: 11, color: 'var(--gl-sub)' }}>
                             {row.c || 'no client on record'}{row.a ? ' · archived' : ''}
                           </div>
                         </div>
@@ -174,7 +174,7 @@ export function TaskModal({
                       {/* Stated, never silent. A truncated list that looks complete is
                           how someone picks the wrong project. */}
                       {matches.length > PICKER_LIMIT && (
-                        <div style={{ padding: '6px 10px', fontSize: 11, color: 'var(--text3)' }}>
+                        <div style={{ padding: '6px 10px', fontSize: 11, color: 'var(--gl-sub)' }}>
                           {matches.length - PICKER_LIMIT} more match — keep typing to narrow it.
                         </div>
                       )}
@@ -183,7 +183,7 @@ export function TaskModal({
                 </div>
               )}
               {!Object.keys(projects).length && (
-                <div style={{ marginTop: 6, fontSize: 11, color: 'var(--yellow)' }}>
+                <div style={{ marginTop: 6, fontSize: 11, color: 'var(--gl-amber)' }}>
                   The project list has not loaded yet. Give it a moment, or reload.
                 </div>
               )}
@@ -193,16 +193,20 @@ export function TaskModal({
 
         <TextField label="Due date" type="date" value={form.due}
           onChange={(e) => set('due', e.target.value)} />
-        <SelectField label="Priority" value={form.priority}
-          onChange={(e) => set('priority', e.target.value)}>
-          <option value="">None</option>
-          <option value="High">High</option>
-          <option value="Medium">Medium</option>
-          <option value="Low">Low</option>
-        </SelectField>
+        <SelectField
+          label="Priority"
+          value={form.priority}
+          onChange={(v) => set('priority', v)}
+          options={[
+            { value: '', label: 'None' },
+            { value: 'High', label: 'High' },
+            { value: 'Medium', label: 'Medium' },
+            { value: 'Low', label: 'Low' },
+          ]}
+        />
         <TextAreaField label="Description" rows={2} value={form.description}
           onChange={(e) => set('description', e.target.value)} placeholder="Optional context…" />
-        <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11, color: 'var(--gl-sub)', lineHeight: 1.5 }}>
           The task is created unassigned. Reassignment is disabled dashboard-wide
           (it would strip the other owners off a co-owned task), so pick the owner in
           Zoho Projects.
@@ -275,23 +279,23 @@ export function LeaveModal({ show, onClose }: { show: boolean; onClose: () => vo
 
   return (
     <Overlay id="leave-modal" show={show} onClose={onClose} width={560} title="🌴 Leave list">
-      <div style={{ fontSize: 12, color: 'var(--text3)', lineHeight: 1.6, marginBottom: 12 }}>
+      <div style={{ fontSize: 12, color: 'var(--gl-sub)', lineHeight: 1.6, marginBottom: 12 }}>
         Anyone whose dates overlap the check window is excused — they won&apos;t be named for
         &ldquo;no time logged&rdquo;. One person per line:<br />
-        <code style={{ color: 'var(--text2)', fontFamily: 'var(--mono)' }}>email, start-date, end-date, reason</code>
-        {' '}— dates as <code style={{ color: 'var(--text2)', fontFamily: 'var(--mono)' }}>YYYY-MM-DD</code>. Example:<br />
-        <code style={{ color: 'var(--text2)', fontFamily: 'var(--mono)' }}>shreya@usaindiacfo.com, 2026-08-11, 2026-08-15, approved leave</code>
+        <code style={{ color: 'var(--gl-sub)', fontFamily: 'var(--mono)' }}>email, start-date, end-date, reason</code>
+        {' '}— dates as <code style={{ color: 'var(--gl-sub)', fontFamily: 'var(--mono)' }}>YYYY-MM-DD</code>. Example:<br />
+        <code style={{ color: 'var(--gl-sub)', fontFamily: 'var(--mono)' }}>shreya@usaindiacfo.com, 2026-08-11, 2026-08-15, approved leave</code>
       </div>
       <textarea
         id="leave-ta" value={text} onChange={(e) => setText(e.target.value)}
         placeholder="email, 2026-08-11, 2026-08-15, approved leave"
         style={{
-          width: '100%', minHeight: 160, background: 'var(--bg)', border: '1px solid var(--border)',
-          borderRadius: 'var(--radius)', color: 'var(--text)', fontFamily: 'var(--mono)',
+          width: '100%', minHeight: 160, background: 'var(--gl-canvas)', border: '1px solid var(--gl-line)',
+          borderRadius: 'var(--radius)', color: 'var(--gl-ink)', fontFamily: 'var(--mono)',
           fontSize: 12, padding: 10, boxSizing: 'border-box',
         }}
       />
-      <div id="leave-msg" style={{ fontSize: 12, color: 'var(--yellow)', minHeight: 18, margin: '8px 0' }}>{msg}</div>
+      <div id="leave-msg" style={{ fontSize: 12, color: 'var(--gl-amber)', minHeight: 18, margin: '8px 0' }}>{msg}</div>
       <ModalActions>
         <ActionButton onClick={onClose}>Cancel</ActionButton>
         <ActionButton look="primary" disabled={busy} onClick={save}>

@@ -30,20 +30,28 @@ function Dashboard() {
     // mid-session left a tab showing an apparently blank page that was in fact this
     // splash, black on black.
     //
-    // The literals are the same values --text / --text3 / --font carry in globals.css,
-    // so nothing changes when the stylesheet DOES load; `var(--x, literal)` keeps the
-    // token authoritative and the literal as the floor.
+    // The literals are the same values the glass tokens carry in the LIGHT theme, which
+    // is the default the pre-paint script in app/layout.tsx falls back to; `var(--x,
+    // literal)` keeps the token authoritative and the literal as the floor.
+    //
+    // The ground was a hardcoded #0F1117 until the revamp. That is now wrong twice over:
+    // it is the legacy dark ground, so in Glass it flashed a black screen before a
+    // near-white app, and in Glass dark it was a different dark from the canvas. It reads
+    // --gl-canvas, so it is the real background under both themes and the splash simply
+    // has text on it.
+    //
+    // 12px, not 11 and 13: the type floor in spec §7 has no carve-out for a splash.
     return (
       <div style={{
-        position: 'fixed', inset: 0, background: '#0F1117', display: 'flex',
+        position: 'fixed', inset: 0, background: 'var(--gl-canvas, #F4EFFB)', display: 'flex',
         flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
-        fontFamily: "var(--font, 'Inter', system-ui, sans-serif)",
+        fontFamily: "var(--font, 'Outfit', system-ui, sans-serif)",
       }}>
-        <div style={{ fontSize: 11, color: 'var(--text3, #5C6580)', letterSpacing: '.12em', textTransform: 'uppercase', marginBottom: 8 }}>
+        <div style={{ fontSize: 12, color: 'var(--gl-on-canvas, #514B70)', letterSpacing: '.12em', textTransform: 'uppercase', marginBottom: 8 }}>
           BNG Advisors · USAIndiaCFO
         </div>
-        <div style={{ fontSize: 22, color: 'var(--text, #E8EAF0)', fontWeight: 600, marginBottom: 32 }}>Command Center</div>
-        <div style={{ fontSize: 13, color: 'var(--text3, #5C6580)' }}>Initializing…</div>
+        <div style={{ fontSize: 22, color: 'var(--gl-ink, #3A3654)', fontWeight: 600, marginBottom: 32 }}>Command Center</div>
+        <div style={{ fontSize: 13, color: 'var(--gl-on-canvas, #514B70)' }}>Initializing…</div>
       </div>
     );
   }

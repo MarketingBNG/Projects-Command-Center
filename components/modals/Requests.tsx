@@ -67,7 +67,7 @@ export function RequestTaskModal({ show, onClose }: { show: boolean; onClose: ()
   return (
     <Overlay id="request-modal" show={show} onClose={onClose} title="Request a task">
       <div>
-        <div style={{ fontSize: 11.5, color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--gl-sub)', marginBottom: 10, lineHeight: 1.5 }}>
           This goes to your team leader, who creates the real task in Zoho. Nothing is
           written to Zoho by this form.
         </div>
@@ -76,13 +76,17 @@ export function RequestTaskModal({ show, onClose }: { show: boolean; onClose: ()
           placeholder="Short description of the task" />
         <TextField label="Wanted by" type="date" value={form.due}
           onChange={(e) => setForm((f) => ({ ...f, due: e.target.value }))} />
-        <SelectField label="Priority" value={form.priority}
-          onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}>
-          <option value="">—</option>
-          <option value="High">High</option>
-          <option value="Medium">Medium</option>
-          <option value="Low">Low</option>
-        </SelectField>
+        <SelectField
+          label="Priority"
+          value={form.priority}
+          onChange={(v) => setForm((f) => ({ ...f, priority: v }))}
+          options={[
+            { value: '', label: '—' },
+            { value: 'High', label: 'High' },
+            { value: 'Medium', label: 'Medium' },
+            { value: 'Low', label: 'Low' },
+          ]}
+        />
         <TextAreaField label="Notes" rows={2} value={form.notes}
           onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
           placeholder="Optional context…" />
@@ -143,29 +147,29 @@ export function RequestsModal({
       title="Task requests from your team">
       <div>
         {rows === null ? (
-          <div style={{ padding: 16, color: 'var(--text2)' }}>Loading…</div>
+          <div style={{ padding: 16, color: 'var(--gl-sub)' }}>Loading…</div>
         ) : rows.length === 0 ? (
           // Deliberately tighter than the shared <Empty>: that one pads 50px vertically,
           // which inside a 620px modal pushes the footer actions off screen.
-          <div className="px-2 py-6 text-center text-[var(--text3)]">
+          <div className="px-2 py-6 text-center text-[var(--gl-sub)]">
             <div className="mb-2.5 text-[42px]">📥</div>
-            <div className="mb-1.5 text-[15px] font-semibold text-[var(--text2)]">No open requests</div>
+            <div className="mb-1.5 text-[15px] font-semibold text-[var(--gl-sub)]">No open requests</div>
             <div>When a team member requests a task, it appears here for you to turn into a real task.</div>
           </div>
         ) : (
           <div className="mb-3 flex max-h-[56vh] flex-col gap-2.5 overflow-y-auto">
             {rows.map((rq) => (
               <div key={rq.id} className="flex items-start justify-between gap-3
-                rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-3 py-2.5">
+                rounded-[var(--radius)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur px-3 py-2.5">
                 <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)]">{rq.name}</div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--text2)]">
+                  <div className="text-[13px] font-semibold text-[var(--gl-ink)]">{rq.name}</div>
+                  <div className="mt-0.5 text-[11.5px] text-[var(--gl-sub)]">
                     from <b>{rq.requester?.name || '—'}</b>
                     {rq.due ? ` · wants by ${fmtDate(rq.due)}` : ''}
                     {rq.priority ? ` · ${rq.priority}` : ''}
                   </div>
                   {rq.notes && (
-                    <div className="mt-[5px] whitespace-pre-wrap text-[12px] text-[var(--text2)]">
+                    <div className="mt-[5px] whitespace-pre-wrap text-[12px] text-[var(--gl-sub)]">
                       {rq.notes}
                     </div>
                   )}

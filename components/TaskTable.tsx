@@ -92,8 +92,8 @@ function RowActions({ t, actions }: { t: Task; actions: TtRowActions }) {
   const url = actions.zohoUrl?.(t) || '';
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   const btn = 'grid size-6 cursor-pointer appearance-none place-items-center rounded-[var(--radius)] '
-    + 'border-0 bg-transparent p-0 text-[var(--text3)] transition-colors '
-    + 'hover:bg-[var(--bg4)] hover:text-[var(--text)]';
+    + 'border-0 bg-transparent p-0 text-[var(--gl-sub)] transition-colors '
+    + 'hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]';
   return (
     <div
       className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity
@@ -116,7 +116,7 @@ function RowActions({ t, actions }: { t: Task; actions: TtRowActions }) {
           <TooltipTrigger asChild>
             <button type="button" className={btn} aria-label="Toggle urgent"
               onClick={() => actions.onToggleUrgent!(t)}>
-              <Flame size={13} className={/high|urgent/i.test(t.priority || '') ? 'text-[var(--red)]' : ''} />
+              <Flame size={13} className={/high|urgent/i.test(t.priority || '') ? 'text-[var(--gl-red)]' : ''} />
             </button>
           </TooltipTrigger>
           <TooltipContent>{/high|urgent/i.test(t.priority || '') ? 'Clear urgent' : 'Mark urgent'}</TooltipContent>
@@ -163,10 +163,10 @@ export function TaskRow({ t, layout, onOpen, selection, actions }: {
       // .tt-row is kept for its containment half only (see globals.css); every
       // declaration that was visual now lives here, beside the markup it lays out.
       className={`tt-row group/tt grid cursor-pointer items-center gap-2.5 border-b
-        border-b-[var(--border)] px-4 py-2.5 transition-all duration-[120ms]
-        last:border-b-0 hover:bg-[var(--bg3)]
-        ${ov ? 'border-l-[3px] border-l-[var(--red)]'
-             : dt ? 'border-l-[3px] border-l-[var(--yellow)]' : ''}`}
+        border-b-[var(--gl-line)] px-4 py-2.5 transition-all duration-[120ms]
+        last:border-b-0 hover:bg-[var(--gl-soft)]
+        ${ov ? 'border-l-[3px] border-l-[var(--gl-red)]'
+             : dt ? 'border-l-[3px] border-l-[var(--gl-amber)]' : ''}`}
       style={{ gridTemplateColumns: layout.template }}
       onClick={() => onOpen(t.zohoTaskId)}
     >
@@ -180,7 +180,7 @@ export function TaskRow({ t, layout, onOpen, selection, actions }: {
           checked={selection.selected.has(t.zohoTaskId)}
           onClick={(e) => { e.stopPropagation(); selection.onToggle(t.zohoTaskId, e.shiftKey); }}
           onChange={() => { /* handled on click, which is where shiftKey lives */ }}
-          className="size-3.5 cursor-pointer accent-[var(--accent)]"
+          className="size-3.5 cursor-pointer accent-[var(--gl-acc)]"
         />
       )}
       <div className="flex min-w-0 items-center gap-2">
@@ -188,25 +188,25 @@ export function TaskRow({ t, layout, onOpen, selection, actions }: {
         <div
           title={t.name}
           className={`truncate text-[13px] font-medium ${
-            isDone ? 'text-[var(--text3)] line-through' : 'text-[var(--text)]'}`}
+            isDone ? 'text-[var(--gl-sub)] line-through' : 'text-[var(--gl-ink)]'}`}
         >
           {t.name}
         </div>
-        <div className="truncate text-[11px] text-[var(--text3)]">{t.account || ''}</div>
+        <div className="truncate text-[11px] text-[var(--gl-sub)]">{t.account || ''}</div>
       </div>
       {actions && <RowActions t={t} actions={actions} />}
       </div>
-      <div className="flex items-center gap-[5px] text-[12px] text-[var(--text2)]">
+      <div className="flex items-center gap-[5px] text-[12px] text-[var(--gl-sub)]">
         <Avatar name={t.ownerName} /> <span>{(t.ownerName || '—').split(' ')[0]}</span>
       </div>
       <StatusChip cls={statClass(st)}>{statLabel(st)}</StatusChip>
       {layout.progress && (
         <div className="flex items-center gap-[5px]">
-          <div className="h-1 flex-1 overflow-hidden rounded-sm bg-[var(--bg4)]">
+          <div className="h-1 flex-1 overflow-hidden rounded-sm bg-[var(--gl-soft)]">
             <div className="h-full rounded-sm transition-[width] duration-300"
               style={{ width: `${p}%`, background: progColor(p) }} />
           </div>
-          <span className="text-[10px] text-[var(--text3)]">{p}%</span>
+          <span className="text-[10px] text-[var(--gl-sub)]">{p}%</span>
         </div>
       )}
       {layout.priority && <PriBadge cls={priClass(t.priority)}>{t.priority || '—'}</PriBadge>}
@@ -243,13 +243,13 @@ export default function TaskTable({
   const allChecked = !!tasks.length && tasks.every((t) => selection?.selected.has(t.zohoTaskId));
 
   return (
-    <div className="mb-4 overflow-hidden rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]">
+    <div className="mb-4 overflow-hidden rounded-[var(--radius2)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur">
       {/* Sibling of the rows, never a parent — the rows carry content-visibility and
           paint containment would clip a header nested inside them. Same COLS preset as
           the rows, so the two grids stay aligned. */}
       <div
-        className="grid gap-2.5 border-b border-[var(--border)] bg-[var(--bg3)] px-4 py-2
-          text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--text3)]"
+        className="grid gap-2.5 border-b border-[var(--gl-line)] bg-[var(--gl-soft)] px-4 py-2
+          text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--gl-sub)]"
         style={{ gridTemplateColumns: layout.template }}
       >
         {selection && (
@@ -258,7 +258,7 @@ export default function TaskTable({
             aria-label={allChecked ? 'Clear selection' : 'Select every row shown'}
             checked={allChecked}
             onChange={(e) => onSelectAll?.(e.target.checked)}
-            className="size-3.5 cursor-pointer accent-[var(--accent)]"
+            className="size-3.5 cursor-pointer accent-[var(--gl-acc)]"
           />
         )}
         {heads.map((h) => <div key={h}>{h}</div>)}
@@ -279,7 +279,7 @@ export default function TaskTable({
                     type="button"
                     onClick={emptyAction.onClick}
                     className="cursor-pointer appearance-none border-0 bg-transparent p-0
-                      font-semibold text-[var(--accent)] underline"
+                      font-semibold text-[var(--gl-link)] underline"
                   >
                     {emptyAction.label}
                   </button>

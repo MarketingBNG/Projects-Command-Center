@@ -17,9 +17,9 @@ import StaleBanner from './StaleBanner';
 import DemoBanner from './DemoBanner';
 import { IndexBuilding, IndexFailed } from './IndexBuilding';
 import SettingsPanel from './SettingsPanel';
-import Sidebar from './Sidebar';
 import TabPanels from './TabPanels';
 import Topbar, { type SyncState } from './Topbar';
+import { useAmbienceLoad } from './ThemeProvider';
 import { LeaveModal, TaskModal, type NewTask } from './modals/Modals';
 import Shortcuts from './Shortcuts';
 import RescheduleModal from './modals/Reschedule';
@@ -441,6 +441,22 @@ export default function AppShell({ user }: { user: CurrentUser }) {
     () => viewCounts(tracked, ownForCounts, { alertCount, boardFilter: state.boardFilter, user }),
     [tracked, ownForCounts, alertCount, state.boardFilter, user]);
   const inView = counts[state.activeTab];
+
+  // ── AMBIENCE, `work` MODE ──────────────────────────────────────────────────
+  // Reported UP to ThemeProvider rather than read down from it: that provider sits above
+  // StoreProvider (app/page.tsx mounts the store behind the auth gate), so it cannot see
+  // tasks. See the note in ThemeProvider.tsx.
+  //
+  // The ratio is overdue over tracked — both from `counts`, which is the same
+  // viewCounts() every badge in the app reads, so the veil can never disagree with the
+  // numbers on screen. `closedOut` is "nothing due today is still open", which is the
+  // day-is-done state the green veil is for; on an empty snapshot it is false, because a
+  // day with no data is not a day that closed.
+  useAmbienceLoad(
+    tracked.length ? counts.overdue / tracked.length : 0,
+    tracked.length > 0 && counts.today === 0,
+  );
+
   const subtitle = !state.tasks.length
     ? 'Loading…'
     // On All Tasks the two numbers are the same number, and "2274 in this view · 2274
@@ -692,27 +708,22 @@ export default function AppShell({ user }: { user: CurrentUser }) {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar
-        user={user}
-        alertCount={alertCount}
-        canCreate={canWrite(user.role)}
-        requestCount={requestCount}
-        onAddTask={() => openTaskModal(null)}
-        onRequestTask={() => setRequestModal(true)}
-        onOpenRequests={() => setRequestsModal(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onSignOut={() => signOut({ callbackUrl: '/' })}
-      />
-
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Topbar
+    // ONE COLUMN, not a rail beside a column. The 220px sidebar is gone (glass revamp,
+    // spec §6) and everything it held — navigation, the counts, Add Task, Requests,
+    // Settings, Sign Out — is in the topbar and its profile menu now.
+    <div className="flex h-screen flex-col overflow-hidden">
+      <Topbar
           user={user}
-          subtitle={subtitle}
           alertCount={alertCount}
+          canCreate={canWrite(user.role)}
+          requestCount={requestCount}
           sync={sync}
           syncText={syncText}
           unknownSince={unknownSince}
+          onRefresh={() => fetchAndRender()}
+          onAddTask={() => openTaskModal(null)}
+          onRequestTask={() => setRequestModal(true)}
+          onOpenRequests={() => setRequestsModal(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onShowDebug={() => {
             console.log('[Debug]', {
@@ -724,7 +735,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
           onSignOut={() => signOut({ callbackUrl: '/' })}
         />
 
-        <EodBanner />
+      <EodBanner />
 
         {/* Fixed to the viewport, so it is deliberately outside #content: a running
             timer has to stay visible on every tab, and a timer nobody can see is a
@@ -733,7 +744,13 @@ export default function AppShell({ user }: { user: CurrentUser }) {
 
         {/* The ID is a hook, not styling: Shortcuts.tsx resolves the '/' shortcut with
             querySelector('#content .bd-search, #content input[type="text"]'). */}
-        <div id="content" className="flex-1 overflow-y-auto p-5">
+      {/* THE CONTENT ROW. #content and the detail flyout are SIBLINGS in a row, and that
+          is structural, not cosmetic: the panel is an in-flow 400px column that the
+          content shrinks around, not an overlay. The shell above it is a column now that
+          the sidebar is gone, so without this wrapper the panel became the next ROW and
+          rendered as a 400px slab under the views. */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div id="content" className="min-h-0 flex-1 overflow-y-auto p-5">
           {/* Above the views, not inside them: a frozen board must announce itself
               wherever you are, not only on the tab that happens to show dates. */}
           {/* Above the views, like StaleBanner: the correction applies wherever you are. */}
@@ -791,6 +808,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                 <TabPanels
                   user={user}
                   tracked={tracked}
+                  subtitle={subtitle}
                   onOpen={(id) => dispatch({ type: 'selectTask', id })}
                   onManageLeave={() => setLeaveModal(true)}
                   onQuickAdd={canWrite(user.role) ? () => openTaskModal(null) : undefined}
@@ -812,7 +830,6 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                 </motion.div>
                 </AnimatePresence>
               )}
-        </div>
       </div>
 
       <DetailPanel
@@ -823,6 +840,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
         onSave={saveDetail}
         onToggleUrgent={toggleUrgent}
       />
+      </div>
 
       <SettingsPanel user={user} open={settingsOpen} onClose={() => setSettingsOpen(false)} onRefresh={fetchAndRender} />
       <TaskModal

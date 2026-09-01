@@ -75,24 +75,38 @@ export default function TeamRail({ split, canSeeLeave }: {
       // ONE rail for the whole view, sticky so it stays beside the cards while the grid
       // scrolls. It was previously one rail per team group, which put a stub of two
       // names under every heading and read as clutter rather than as a list.
-      className="w-[224px] min-w-[224px] shrink-0 self-start sticky top-0
-        rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)] p-3"
+      // ── THE SLAB. Spec §6 singles this component out, so read that before changing
+      // anything here.
+      //
+      // NOT --gl-pill-bg. At 224x300 a full-strength accent panel does not read as an
+      // accented surface, it reads as a rendering fault — the accent is designed for
+      // 44px pills. The recipe below is the spec's: 16% of the accent mixed into the
+      // card ground, a 40% accent edge, and REAL INK for every label.
+      //
+      // The card base is a literal per theme rather than --gl-card, because --gl-card is
+      // itself translucent: mixing an accent into a colour that is 55% alpha gives a mix
+      // that is also 55% alpha, and the tint disappears into whatever is behind it.
+      // Under reduce-transparency --gl-card IS opaque, so there it is the right base.
+      className="gl-rail w-[224px] min-w-[224px] shrink-0 self-start sticky top-0
+        rounded-3xl border p-5 shadow-[var(--gl-shadow)] gl-blur"
     >
       <div className="mb-2.5 flex items-baseline gap-1.5">
-        <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--text2)]">
+        {/* 12px, not 11. Spec §7's type floor is absolute and uppercase labels are where
+            it is most often broken; the tracking is what keeps this readable at 12. */}
+        <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[var(--gl-ink)]">
           Nothing on today
         </span>
-        <span className="text-[11px] text-[var(--text3)]">{total}</span>
+        <span className="text-[12px] text-[var(--gl-sub)]">{total}</span>
       </div>
       <div className="flex flex-col gap-3">
         {groups.map((g) => (
           <div key={g.key} className="flex flex-col gap-1.5">
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="flex cursor-default items-center gap-1.5 text-[10px]
-                  font-semibold uppercase tracking-[0.06em] text-[var(--text3)]">
+                <div className="flex cursor-default items-center gap-1.5 text-[12px]
+                  font-semibold uppercase tracking-[0.06em] text-[var(--gl-sub)]">
                   {g.label}
-                  <span className="text-[var(--text3)]">{g.people.length}</span>
+                  <span className="text-[var(--gl-sub)]">{g.people.length}</span>
                 </div>
               </TooltipTrigger>
               <TooltipContent side="left" className="max-w-[240px]">{g.hint}</TooltipContent>
@@ -112,8 +126,8 @@ export default function TeamRail({ split, canSeeLeave }: {
 /** One person. Named, always — the point of the rail is that nobody vanishes. */
 function Chip({ member, why, team }: { member: Member; why?: string; team?: boolean }) {
   const chip = (
-    <span className="flex items-center gap-1.5 rounded-[var(--radius)] bg-[var(--bg3)]
-      px-2 py-1.5 text-[11px] text-[var(--text2)]">
+    <span className="flex items-center gap-1.5 rounded-xl bg-[var(--gl-soft)]
+      px-2 py-1.5 text-[12px] text-[var(--gl-ink)]">
       <span
         className="size-1.5 shrink-0 rounded-full"
         style={{ background: teamColor(member.team) }}
@@ -122,7 +136,7 @@ function Chip({ member, why, team }: { member: Member; why?: string; team?: bool
       {/* One rail now covers every team, so the name alone is ambiguous — two people
           called Manish and two called Vidhi sit on this roster. */}
       {team && member.team && (
-        <span className="shrink-0 truncate text-[10px] text-[var(--text3)]">
+        <span className="shrink-0 truncate text-[12px] text-[var(--gl-sub)]">
           {member.team.replace(/^CFO 3 · /, '')}
         </span>
       )}

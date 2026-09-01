@@ -39,13 +39,13 @@ export default function RescheduleModal({
       {task && (
         <div>
           <div className="text-[13px] font-semibold mb-[2px]">{task.name}</div>
-          <div className="text-[11px] text-[var(--text3)] mb-[14px]">
+          <div className="text-[11px] text-[var(--gl-sub)] mb-[14px]">
             {task.account || task.project || ''} · currently due {task.dueDate ? fmtDate(task.dueDate) : 'no date'}
           </div>
           <TextField label="New due date" type="date" value={iso}
             onChange={(e) => setIso(e.target.value)} />
-          <div className="mb-3 mt-1 rounded-md border border-[rgba(245,158,11,.28)]
-            bg-[rgba(245,158,11,.1)] px-[11px] py-2 text-[11.5px] leading-[1.45] text-[#ffcf87]">
+          <div className="mb-3 mt-1 rounded-md border border-[color-mix(in_oklab,var(--gl-amber)_28%,transparent)]
+            bg-[color-mix(in_oklab,var(--gl-amber)_10%,transparent)] px-[11px] py-2 text-[11.5px] leading-[1.45] text-[#ffcf87]">
             ⚠️ This changes the <b>real due date in Zoho</b> for this client task.
           </div>
         </div>

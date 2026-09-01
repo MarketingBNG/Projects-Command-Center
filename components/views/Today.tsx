@@ -3,8 +3,11 @@
 // Port of renderToday and its three role variants (index.html:3025-3414).
 
 import { useStore } from '@/lib/store';
-import { StatsRow, StatCard, NoTasks } from '@/components/ui/layout';
-import { TeamGrid } from '@/components/ui/member-card';
+import { NoTasks } from '@/components/ui/layout';
+import {
+  BigStat, BigStatRow, HeadSub, MiniPill, PageHead, SectionLabel,
+} from '@/components/ui/glass';
+import { useNowMinute } from '@/lib/use-now';
 import MemberTaskBox, { MemberCondensed } from '../MemberTaskBox';
 import CapacityStrip from '../CapacityStrip';
 import SortBar from '../SortBar';
@@ -28,6 +31,22 @@ const isTodayishPartner = (t: Task) =>
   isToday(t.dueDate) || (t.progress > 0 && t.progress < 100 && !isOverdue(t.dueDate, t.progress));
 
 const isDone = (t: Task) => t.progress >= 100 || t.status === 'done';
+
+/**
+ * The greeting and the date, shared by all three role variants.
+ *
+ * `now` comes from the shared minute clock rather than Date.now() in a component body: a
+ * render that reads a clock is not idempotent, which is what react-hooks/purity flags.
+ * See lib/use-now.ts.
+ */
+function useGreeting(): { greetTxt: string; todayStr: string } {
+  const now = useNowMinute();
+  const hr = new Date(now).getHours();
+  return {
+    greetTxt: hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening',
+    todayStr: new Date(now).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }),
+  };
+}
 
 export default function Today({
   user, tracked, onOpen, onManageLeave, onQuickAdd,
@@ -60,9 +79,7 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
   // it is the claim someone acts on.
   const dueToday = todayTasks.filter((t) => isToday(t.dueDate)).length;
 
-  const hr = new Date().getHours();
-  const greetIcon = hr < 12 ? '☀️' : hr < 17 ? '🌤️' : hr < 20 ? '🌆' : '🌙';
-  const greetTxt = hr < 12 ? 'Good morning' : 'Good afternoon';
+  const { greetTxt, todayStr } = useGreeting();
 
   // v27: derived from ROLES_CONFIG instead of hard-coded. The old list named
   // "Khemchand Team" and "Shweta Ramani" literally, so every reorganisation meant
@@ -76,7 +93,7 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
   const groups: { name: string; color: string; members: Member[] }[] = [
     {
       name: 'Partners & Leadership',
-      color: 'var(--green)',
+      color: 'var(--gl-green)',
       // `!m.team` fixes a DOUBLE entry that has been on screen since 21 Aug. Karan sits
       // on the Automation team and holds the partner role, so he matched this group AND
       // the Automation group below — the same person rendered twice, with two task counts
@@ -99,45 +116,50 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
 
   return (
     <div>
-      <div className="mb-[18px] flex items-center gap-3 rounded-[var(--radius2)]
-        border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg2),var(--bg3))]
-        px-[18px] py-[14px]">
-        {/* data-volatile: the icon changes four times a day (see greetIcon above), so
-            tools/visual/shoot.mjs masks it. Without that, every screenshot run either
-            side of 12:00 / 17:00 / 20:00 reports this view as "moved" and the real
-            regressions are the ones you stop looking at. */}
-        <div className="text-[28px]" data-volatile>{greetIcon}</div>
-        <div>
-          <div className="text-[17px] font-bold text-[var(--text)]">{greetTxt}, {user.name.split(' ')[0]}!</div>
-          <div className="mt-0.5 text-[12px] text-[var(--text2)]">
-            {dueToday} due today · {todayTasks.length - dueToday} in progress · {done} done · {ov} overdue
-          </div>
-        </div>
+      {/* THE PROTOTYPE'S HEADER. A greeting as the h1, its subline under it, and the three
+          headline figures on the band below. The old view opened with a gradient banner
+          and then a five-card stats strip: two bands of chrome before any work appears,
+          which on a laptop was most of the first screen. This is one band.
+
+          data-volatile on both: the wording turns at 12:00 and 17:00 (see greetTxt) and
+          the date turns at midnight, so tools/visual/shoot.mjs masks them. Without that,
+          every run either side of those boundaries reports this view as moved and the
+          real regressions stop being looked at. */}
+      <PageHead title={<span data-volatile>{greetTxt}, {user.name.split(' ')[0]}</span>} />
+      <HeadSub><span data-volatile>{todayStr}</span></HeadSub>
+
+      <BigStatRow>
+        <BigStat value={todayTasks.length} label="On today's list" />
+        <BigStat value={ov} label="Overdue" />
+        <BigStat value={todayTasks.filter((t) => t.status === 'inprogress').length} label="In progress" />
+      </BigStatRow>
+
+      {/* THREE PILLS, THREE TREATMENTS - spec section 6. Solid, tinted, outline; never
+          three colours, which would read as three separate warnings.
+
+          "N due today" is first and solid because it is the number people came for, and
+          it is deliberately NOT the list length: measured 25 Aug 2026, 73 tasks were on
+          this list and none of them were due today. The view's rule is "due today OR
+          started and unfinished", and on this portal the second clause dominates. A
+          single headline reading "73 today" is a claim the data does not support. */}
+      <div className="mb-6 mt-4 flex flex-wrap items-center gap-2.5">
+        <MiniPill tone="solid">{dueToday} due today</MiniPill>
+        <MiniPill tone="tinted">{todayTasks.length - dueToday} in progress</MiniPill>
+        <MiniPill tone="quiet">{done} done · {ov} overdue</MiniPill>
+        <div className="flex-1" />
+        <SortBar />
       </div>
 
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
 
       {/* v28: how long today actually takes, per person. Invisible until real estimates
-          exist in Zoho — see lib/capacity.ts. */}
+          exist in Zoho - see lib/capacity.ts. Not in the prototype; kept because it
+          answers a question none of the figures above do. */}
       <CapacityStrip tasks={todayTasks} matchDay={() => true} />
 
-      <div className="mb-2 mt-1 flex justify-end"><SortBar /></div>
-
-      <StatsRow>
-        {/* "Total Today" read as "due today". It is the whole list this view draws —
-            due today plus everything already in progress — so it says that. */}
-        <StatCard label="On Today's List" value={todayTasks.length} />
-        <StatCard label="Due Today" value={dueToday} tone="c-yellow" />
-        <StatCard label="Completed" value={done} tone="c-green" />
-        <StatCard label="Overdue" value={ov} tone="c-red" />
-        <StatCard label="In Progress" value={todayTasks.filter((t) => t.status === 'inprogress').length} tone="c-blue" />
-      </StatsRow>
-
       {/* ONE rail for the whole view, on the right, with the team groups flowing down the
-          left — the layout Akshay sketched. It was previously a rail per team group,
-          which put a two-name stub under every heading instead of a list.
-          Split ONCE over every visible member so the rail can be built at this level;
-          each group then reads its own active members out of it. */}
+          left. Split ONCE over every visible member so the rail can be built at this
+          level; each group then reads its own active members out of it. */}
       {(() => {
       const everyone = groups.flatMap((g) => g.members);
       const split = splitMembers(
@@ -147,48 +169,47 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
       );
       const activeByName = new Map(split.active.map((s) => [s.member.name, s]));
       return (
-      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start">
+      <div className="flex flex-col items-stretch gap-5 lg:flex-row lg:items-start">
       <div className="min-w-0 flex-1">
       {groups.map((group) => {
         // A team whose every member is in the rail contributes nothing but a heading and
-        // a "0 tasks · 0 done" pill. Those headings were the empty boxes one level up —
-        // the people are accounted for on the right, so the band is dropped entirely.
+        // a "0 tasks / 0 done" pill. The people are accounted for on the right, so the
+        // band is dropped entirely.
         if (!group.members.some((m) => activeByName.has(m.name))) return null;
         const groupTasks = todayTasks.filter((t) =>
           group.members.some((m) => taskIsOwnedBy(t, m.name)));
         const groupDone = groupTasks.filter(isDone).length;
         const collapsed = state.collapsedTeams.has(group.name);
         return (
-          <div key={group.name} className="mb-2.5">
-            <div
-              // The 3px left edge is the team's colour, which comes from data, so it
-              // stays an inline style rather than becoming an arbitrary utility.
-              style={{ borderLeft: `3px solid ${group.color}` }}
+          <div key={group.name} className="mb-[22px]">
+            {/* A bare heading row, not a card. The prototype drops the boxed team band the
+                old view had: the cards below already carry the surface, and a card
+                containing cards reads as a level of nesting that is not really there. */}
+            <button
+              type="button"
+              aria-expanded={!collapsed}
               onClick={() => dispatch({ type: 'toggleTeam', team: group.name })}
-              className="flex cursor-pointer select-none items-center gap-2.5
-                rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)]
-                px-[14px] py-2 transition-colors duration-100 hover:bg-[var(--bg3)]"
+              className="mb-3 flex min-h-11 w-full cursor-pointer select-none appearance-none
+                items-center gap-2.5 border-0 bg-transparent p-0 text-left"
             >
-              <span className="w-3 shrink-0 text-[10px] text-[var(--text3)]">{collapsed ? '▶' : '▼'}</span>
-              <span className="flex-1 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--text)]">
-                {group.name}
-              </span>
-              <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
-                px-2 py-0.5 text-[11px] text-[var(--text3)]">
+              {/* The team colour comes from data, so it stays an inline style. */}
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: group.color }} />
+              <span className="text-[15px] font-semibold text-[var(--gl-ink)]">{group.name}</span>
+              <span className="rounded-full bg-[var(--gl-soft)] px-2.5 py-0.5 text-[12px] text-[var(--gl-sub)]">
                 {groupTasks.length} tasks · {groupDone} done
               </span>
-            </div>
-            {/* .team-section-body.collapsed was display:none. Since the members are
-                already guarded by !collapsed below, the collapsed grid would render
-                empty anyway — so this just does not render it, and the grid keeps a
-                single owner in TeamGrid. */}
+              <span className="text-[12px] text-[var(--gl-sub)]">{collapsed ? '▸' : '▾'}</span>
+            </button>
             {!collapsed && (() => {
               const active = group.members
                 .map((m) => activeByName.get(m.name))
                 .filter((x): x is NonNullable<typeof x> => !!x);
               if (!active.length) return null;   // the rail already accounts for them
               return (
-                <TeamGrid>
+                // 310px minimum, from the prototype. Below that the card header's avatar,
+                // name, role and done-pill stop fitting on one line and the pill wraps
+                // under the name, which is where the layout starts looking accidental.
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-3.5">
                   {active.map((slot) => (
                     <MemberTaskBox
                       key={slot.member.name}
@@ -199,7 +220,7 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
                       onQuickAdd={onQuickAdd}
                     />
                   ))}
-                </TeamGrid>
+                </div>
               );
             })()}
           </div>
@@ -219,9 +240,13 @@ function TodayManager({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
   onQuickAdd?: (member: Member) => void;
 }) {
   const { state } = useStore();
+  const { greetTxt, todayStr } = useGreeting();
   const onReorder = useReorder(user);
   const { leaveEmails, canSeeLeave } = useLeaveEmails(user);
   const ownTasks = getOwnTasks(tracked, user).filter(isTodayish);
+  // Named once and reused: the capacity strip, the big stat and the section count were
+  // three separate re-filters of the same set.
+  const teamToday = tracked.filter(isTodayish);
 
   // v27.4: can_see is ADDITIVE, not a replacement. It previously replaced the team
   // scope here, while getTrackedTasks() treated it as additive — so a leader could
@@ -233,13 +258,24 @@ function TodayManager({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
 
   return (
     <div>
+      <PageHead title={<span data-volatile>{greetTxt}, {user.name.split(' ')[0]}</span>} />
+      <HeadSub><span data-volatile>{todayStr}</span></HeadSub>
+
+      <BigStatRow>
+        <BigStat value={ownTasks.length} label="On your list" />
+        <BigStat value={ownTasks.filter((t) => isOverdue(t.dueDate, t.progress)).length} label="Your overdue" />
+        <BigStat value={teamToday.length} label="On the team's list" />
+      </BigStatRow>
+
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
-      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--yellow)]">My Tasks</div>
+
+      <SectionLabel label="My tasks" count={ownTasks.length} />
       <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks for you today" />
 
-      <CapacityStrip tasks={tracked.filter((t) => isTodayish(t))} matchDay={() => true} />
+      <CapacityStrip tasks={teamToday} matchDay={() => true} />
 
-      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — {user.team}</div>
+      <div className="mt-7" />
+      <SectionLabel label={`My team — ${user.team}`} count={teamToday.length} />
       {!teamMembers.length ? <NoTasks>No team members found</NoTasks> : (() => {
         const split = splitMembers(
           teamMembers,
@@ -278,6 +314,7 @@ function TodayMember({ user, tracked, onOpen, onManageLeave }: {
   user: CurrentUser; tracked: Task[]; onOpen: (id: string) => void; onManageLeave: () => void;
 }) {
   const { state } = useStore();
+  const { greetTxt } = useGreeting();
   const { leaveEmails, canSeeLeave } = useLeaveEmails(user);
   const ownTasks = getOwnTasks(tracked, user).filter(isTodayish);
   const canSee = user.can_see || [];
@@ -288,10 +325,16 @@ function TodayMember({ user, tracked, onOpen, onManageLeave }: {
     const canSeeMembers = ALL_MEMBERS.filter((m) => canSeeMatch(m.name, canSee));
     return (
       <div>
+        <PageHead
+          title={<span data-volatile>{greetTxt}, {user.name.split(' ')[0]}</span>}
+          count={`${ownTasks.length} on your list`}
+        />
+        <div className="mb-5" />
         <TimelogAlert user={user} onManageLeave={onManageLeave} />
-        <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">My Tasks Today</div>
+        <SectionLabel label="My tasks today" count={ownTasks.length} />
         <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks due today — great work! 🎉" />
-        <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ color: 'var(--purple)', marginTop: 16 }}>My Team — Overview</div>
+        <div className="mt-7" />
+        <SectionLabel label="My team — overview" />
         {!canSeeMembers.length ? <NoTasks>No team members found</NoTasks> : (() => {
           const split = splitMembers(
             canSeeMembers,
@@ -323,14 +366,23 @@ function TodayMember({ user, tracked, onOpen, onManageLeave }: {
   const teammates = ALL_MEMBERS.filter((m) => m.team === user.team && m.name !== user.name);
   return (
     <div>
+      <PageHead
+        title={<span data-volatile>{greetTxt}, {user.name.split(' ')[0]}</span>}
+        count={`${ownTasks.length} on your list`}
+      />
+      <div className="mb-5" />
       <TimelogAlert user={user} onManageLeave={onManageLeave} />
-      <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">My Tasks Today</div>
+      <SectionLabel label="My tasks today" count={ownTasks.length} />
       <TaskTable tasks={ownTasks} headers={HEADERS} onOpen={onOpen} emptyText="No tasks due today — great work! 🎉" />
 
       {teammates.length > 0 && (
         <>
-          <div className="mb-2 mt-4 border-b border-[var(--border)] pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--text3)]" style={{ marginTop: 16 }}>{user.team} — Overview (read-only)</div>
-          <div className="mb-4 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5">
+          <div className="mt-7" />
+          {/* "(read-only)" stays in the label. This strip counts work the viewer cannot
+              act on, and saying so is the difference between a summary and an
+              expectation. */}
+          <SectionLabel label={`${user.team} — overview (read-only)`} count={teammates.length} />
+          <div className="mb-4 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
             {teammates.map((tm) => (
               <MemberCondensed
                 key={tm.name}

@@ -1,25 +1,27 @@
 'use client';
 
-// Port of renderMemberTaskBox (index.html:3281-3320) and the condensed teammate card
-// (:3392-3402).
+// One person's card on the day views. Rebuilt to the prototype's shape (New/): a 22px
+// glass card, a header carrying a 38px avatar / name / role / done-pill, and a task list
+// that SCROLLS INSIDE the card at 300px rather than making the card as tall as the list.
+//
+// The scroll is the structural change and it is what makes the grid work. Previously a
+// person with forty tasks produced a forty-row card, and the auto-fill grid gave every
+// card in that row the same height — so one busy person left three colleagues sitting at
+// the top of a column of whitespace. Capped, the cards tile.
+//
+// KEPT FROM THE OLD CARD, because the prototype is a mock and does not have them:
+// drag-to-reorder (v27.70/71) and the inline quick-add (v27.48). Both are permission-
+// gated by the presence of their callback, so the affordance and the permission cannot
+// disagree.
 //
 // .member-task-box carries content-visibility:auto — do not nest these inside another
 // contained element, and do not put a sticky child inside one. See globals.css.
 
 import { useState } from 'react';
-import { avatarProps, fmtDate, isOverdue, isToday, progColor, statClass, statLabel } from '@/lib/format';
-import {
-  MemberCard, MemberCardHeader, MemberCardBody, MemberCardEmpty, MemberCardAdd,
-} from '@/components/ui/member-card';
-import {
-  Avatar as AvatarChip, StatusChip, DueDate, TaskLine, TaskLineLabel, TaskLineMeta,
-} from '@/components/ui/layout';
+import { avatarProps, normStat, statLabel } from '@/lib/format';
+import { DuePill, RowTitle, STATUS_TONE, TaskRow, duePillFor } from '@/components/ui/glass';
+import { useNowMinute } from '@/lib/use-now';
 import type { Member, Task } from '@/lib/types';
-
-function Avatar({ name, size }: { name: string; size: number }) {
-  const { initials, style } = avatarProps(name, size);
-  return <AvatarChip initials={initials} style={style} />;
-}
 
 const doneCount = (tasks: Task[]) => tasks.filter((t) => t.progress >= 100 || t.status === 'done').length;
 
@@ -35,49 +37,57 @@ export default function MemberTaskBox({
   /** v27.48: opens the Add-Task form from this card. Leaders only; absent otherwise. */
   onQuickAdd?: (member: Member) => void;
 }) {
+  const now = useNowMinute();
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const mayReorder = !!onReorder;
   const done = doneCount(tasks);
-  const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+  const av = avatarProps(member.name, 38);
 
   return (
-    <MemberCard>
-      <MemberCardHeader
-        initials={avatarProps(member.name, 26).initials}
-        avatarStyle={avatarProps(member.name, 26).style}
-        name={member.name}
-        role={member.displayRole || member.team || member.role}
-        count={tasks.length ? `${pct}%` : '—'}
-        countColor={tasks.length ? progColor(pct) : 'var(--text3)'}
-        sub={`${done}/${tasks.length}`}
-      />
+    <div className="member-task-box flex flex-col overflow-hidden rounded-[22px]
+      border border-[var(--gl-line)] bg-[var(--gl-card)] shadow-[var(--gl-shadow)] gl-blur">
+      <div className="flex items-center gap-[11px] px-[18px] pb-3 pt-4">
+        <div className="grid shrink-0 place-items-center rounded-full" style={av.style}>
+          {av.initials}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[15px] font-semibold text-[var(--gl-ink)]">{member.name}</div>
+          <div className="truncate text-[12px] text-[var(--gl-sub)]">
+            {member.displayRole || member.team || member.role}
+          </div>
+        </div>
+        {/* done/total, not a percentage. "50%" over two tasks is one task, and the raw
+            pair says that without the reader having to reverse the arithmetic. The pill
+            picks up the accent only once at least half the list is finished, so a
+            glance down a grid finds the people who are through their day. */}
+        <span
+          className={`shrink-0 rounded-full px-[11px] py-1 text-[12px] font-semibold text-[var(--gl-ink)] ${
+            tasks.length && done * 2 >= tasks.length ? 'bg-[var(--gl-acc-soft)]' : 'bg-[var(--gl-soft)]'}`}
+        >
+          {tasks.length ? `${done}/${tasks.length}` : '—'}
+        </span>
+      </div>
 
-      <MemberCardBody>
+      {/* overscroll-contain so reaching the end of one card's list does not then scroll
+          the page out from under the pointer. */}
+      <div className="max-h-[300px] overflow-y-auto overscroll-contain px-2 pb-2.5">
         {tasks.length ? tasks.map((t) => {
           const isOver = overId === t.zohoTaskId && dragId !== null && dragId !== t.zohoTaskId;
-          const ov = isOverdue(t.dueDate, t.progress);
-          // v27: show which client/project the task belongs to. Without this a row
-          // like "Book keeping" is ambiguous across dozens of clients.
-          // v27.7: client · service. The full project title goes in the tooltip — it
-          // is mostly service + client concatenated, so rendering both is redundant.
+          // v27.7: client · service. The full project title goes in the tooltip — it is
+          // mostly service + client concatenated, so rendering both is redundant.
           const client = t.account || '';
           const service = t.service || '';
           const line2 = client && service ? `${client} · ${service}` : (client || service || t.project || '');
           const tip = [t.project, client && `Client: ${client}`, service && `Service: ${service}`]
             .filter(Boolean).join('\n');
+          const status = normStat(t.zohoStatus || String(t.status));
+          const due = duePillFor(t, now);
           return (
-            <TaskLine
+            <div
               key={t.zohoTaskId}
-              overdue={ov}
-              // The drop-target highlight, was .reorder-over. An INSET shadow, not a
-              // border or outline: a 2px line drawn inside the row's own box cannot
-              // shift the rows below it, so the list does not jump by 2px every time
-              // the pointer crosses a row mid-drag.
-              className={isOver ? 'shadow-[inset_0_2px_0_0_var(--accent)]' : undefined}
               data-tid={t.zohoTaskId}
               draggable={mayReorder}
-              onClick={() => onOpen(t.zohoTaskId)}
               onDragStart={mayReorder ? (e) => {
                 setDragId(t.zohoTaskId);
                 try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.zohoTaskId); } catch { /* Safari */ }
@@ -95,20 +105,27 @@ export default function MemberTaskBox({
                   onReorder!(tasks.map((x) => x.zohoTaskId), from, t.zohoTaskId);
                 }
               } : undefined}
+              // The drop-target highlight, was .reorder-over. An INSET shadow, not a
+              // border or outline: a 2px line drawn inside the row's own box cannot shift
+              // the rows below it, so the list does not jump every time the pointer
+              // crosses a row mid-drag.
+              className={isOver ? 'rounded-[14px] shadow-[inset_0_2px_0_0_var(--gl-acc)]' : undefined}
             >
-              <TaskLineLabel primary={t.name} secondary={line2} title={t.name} secondaryTitle={tip} />
-              <TaskLineMeta>
-                <StatusChip cls={statClass(String(t.status))} className="px-[5px] py-px text-[10px]">
-                  {statLabel(String(t.status))}
-                </StatusChip>
-                <DueDate tone={ov ? 'ov' : isToday(t.dueDate) ? 'dt' : 'ok'} className="text-[10px]">
-                  {fmtDate(t.dueDate)}
-                </DueDate>
-              </TaskLineMeta>
-            </TaskLine>
+              <TaskRow onOpen={() => onOpen(t.zohoTaskId)}>
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  style={{ background: STATUS_TONE[status] }}
+                  title={statLabel(status)}
+                />
+                <RowTitle name={t.name} sub={line2} title={tip || t.name} />
+                <DuePill text={due.text} kind={due.kind} />
+              </TaskRow>
+            </div>
           );
-        }) : <MemberCardEmpty>No tasks today</MemberCardEmpty>}
-      </MemberCardBody>
+        }) : (
+          <div className="px-2.5 py-4 text-[12px] text-[var(--gl-sub)]">No tasks today</div>
+        )}
+      </div>
 
       {/* Capture a task in the context you are reading it in. The owner still has to be
           set in Zoho: this dashboard cannot write person_responsible at all, because
@@ -116,11 +133,17 @@ export default function MemberTaskBox({
           kill switch in app/api/zoho/[...path]/route.ts). So this is a faster route to
           the same form, not an assignment shortcut. */}
       {onQuickAdd && (
-        <MemberCardAdd onClick={(e) => { e.stopPropagation(); onQuickAdd(member); }}>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onQuickAdd(member); }}
+          className="min-h-11 w-full cursor-pointer appearance-none border-0 border-t
+            border-t-[var(--gl-line)] bg-transparent px-[18px] text-left text-[12px]
+            font-medium text-[var(--gl-link)] transition-colors hover:bg-[var(--gl-soft)]"
+        >
           + Add task
-        </MemberCardAdd>
+        </button>
       )}
-    </MemberCard>
+    </div>
   );
 }
 
@@ -128,26 +151,26 @@ export default function MemberTaskBox({
 export function MemberCondensed({ member, tasks }: { member: Member; tasks: Task[] }) {
   const done = doneCount(tasks);
   const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+  const av = avatarProps(member.name, 28);
   return (
-    // Deliberately NOT a MemberCard: this is the read-only teammate summary a member
-    // sees, and its opacity:.8 plus flat padding are what mark it as "not yours to
-    // act on". Reusing the interactive card shell here would erase that signal.
-    <div className="rounded-[var(--radius2)] border border-[var(--border)] bg-[var(--bg2)]
-      px-[14px] py-3 opacity-80">
-      <div className="mb-2 flex items-center gap-2">
-        <Avatar name={member.name} size={24} />
-        <div className="text-[13px] font-semibold text-[var(--text2)]">{member.name.split(' ')[0]}</div>
-        <div className="ml-auto text-[11px] text-[var(--text3)]">{done}/{tasks.length} tasks</div>
+    // Deliberately NOT the card above: this is the read-only teammate summary a member
+    // sees, and being visibly quieter is what marks it as "not yours to act on". Reusing
+    // the interactive card shell here would erase that signal.
+    <div className="rounded-[18px] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur px-4 py-3">
+      <div className="mb-2.5 flex items-center gap-2.5">
+        <div className="grid shrink-0 place-items-center rounded-full" style={av.style}>{av.initials}</div>
+        <div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--gl-ink)]">
+          {member.name.split(' ')[0]}
+        </div>
+        <div className="shrink-0 font-[var(--mono)] text-[12px] tabular-nums text-[var(--gl-sub)]">
+          {done}/{tasks.length}
+        </div>
       </div>
-      <div className="flex items-center gap-2">
-        <div className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-[var(--bg4)]">
-          <div className="h-full rounded-[3px]"
-            style={{ width: `${pct}%`, background: tasks.length ? progColor(pct) : 'var(--border)' }} />
-        </div>
-        <div className={`min-w-7 text-right font-[family-name:var(--mono)] text-[11px] ${
-          tasks.length ? 'text-[var(--text3)]' : 'text-[var(--text3)]'}`}>
-          {tasks.length ? `${pct}%` : '—'}
-        </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-[var(--gl-soft)]">
+        <div
+          className="h-full rounded-full"
+          style={{ width: `${pct}%`, background: tasks.length ? 'var(--gl-acc)' : 'transparent' }}
+        />
       </div>
     </div>
   );

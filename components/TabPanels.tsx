@@ -9,11 +9,14 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
 import TaskTable, { type TtRowActions } from './TaskTable';
+import { Listbox } from '@/components/ui/listbox';
+import { FilterChip, PageHead, SearchField } from '@/components/ui/glass';
 import BulkBar from './BulkBar';
 import SavedViews, { type ListFilters } from './SavedViews';
 import ActivityView from './views/ActivityView';
 import Alerts from './views/Alerts';
 import Board from './views/Board';
+import Insights from './views/Insights';
 import Today from './views/Today';
 import MyWork from './views/MyWork';
 import Week from './views/Week';
@@ -22,7 +25,7 @@ import type { CurrentUser, Member, Task } from '@/lib/types';
 
 export default function TabPanels({
   user, tracked, onOpen, onManageLeave, onReschedule, onQuickAdd,
-  onBulkSetDue, bulkBusy, rowActions, onGoToTab,
+  onBulkSetDue, bulkBusy, rowActions, onGoToTab, subtitle,
 }: {
   user: CurrentUser;
   tracked: Task[];
@@ -38,6 +41,8 @@ export default function TabPanels({
   rowActions?: TtRowActions;
   /** Jump to another view from an empty state, so a zero is never a dead end. */
   onGoToTab?: (tab: string) => void;
+  /** "N in this view · M tracked", computed once in AppShell from viewCounts. */
+  subtitle?: string;
 }) {
   const { state } = useStore();
   const tab = state.activeTab;
@@ -46,6 +51,10 @@ export default function TabPanels({
   if (tab === 'board')   return <Board user={user} tracked={tracked} onReschedule={onReschedule} />;
   if (tab === 'today')   return <Today user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} onQuickAdd={onQuickAdd} />;
   if (tab === 'alerts')  return <Alerts user={user} tracked={tracked} onOpen={onOpen} />;
+  // Leaders and managers only — getTabsForRole gives members no 'insights' entry, so this
+  // is unreachable for them through the nav. It is still scoped internally
+  // (visibleBoardMembers), because a tab id can also arrive from the command palette.
+  if (tab === 'insights') return <Insights user={user} tracked={tracked} />;
   if (tab === 'active')  return <ActivityView kind="active" tracked={tracked} onOpen={onOpen} />;
   if (tab === 'stalled') return <ActivityView kind="stalled" tracked={tracked} onOpen={onOpen} />;
   if (tab === 'week') {
@@ -93,7 +102,7 @@ export default function TabPanels({
     <ListView
       key={tab}
       tab={tab}
-      list={list} cols={cols} empty={empty} heading={heading} onOpen={onOpen}
+      list={list} cols={cols} empty={empty} heading={heading} onOpen={onOpen} subtitle={subtitle}
       onBulkSetDue={onBulkSetDue} bulkBusy={bulkBusy} rowActions={rowActions}
       emptyAction={emptyAction}
     />
@@ -114,9 +123,12 @@ export default function TabPanels({
  * bar and belongs to one view.
  */
 function ListView({
-  list, cols, empty, heading, onOpen, tab, onBulkSetDue, bulkBusy, rowActions, emptyAction,
+  list, cols, empty, heading, onOpen, tab, onBulkSetDue, bulkBusy, rowActions, emptyAction, subtitle,
 }: {
   list: Task[]; cols: 'cols5' | 'cols5ov'; empty: string; heading: string;
+  /** "N in this view · M tracked", from AppShell. Shown only when no filter is on -
+   *  see the note on the count below. */
+  subtitle?: string;
   onOpen: (id: string) => void;
   tab: string;
   onBulkSetDue?: (tasks: Task[], iso: string) => void;
@@ -200,48 +212,60 @@ function ListView({
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-2.5">
-        <h2 className="text-[15px] font-semibold text-[var(--text)]">{heading}</h2>
-        {/* Both numbers when a filter is on. A single count next to a filtered list
-            reads as the total and quietly understates the work. */}
-        <span className="rounded-[10px] border border-[var(--border)] bg-[var(--bg3)]
-          px-2 py-0.5 text-[11px] text-[var(--text3)]">
-          {narrowed ? `${sorted.length} of ${list.length}` : sorted.length}
-        </span>
-      </div>
-
-      <div className="mb-[14px] flex flex-wrap items-center gap-2">
-        <select className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)]" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">Any status</option>
-          <option value="open">Open</option>
-          <option value="inprogress">In Progress</option>
-          <option value="review">In Review</option>
-          <option value="blocked">Blocked</option>
-          <option value="done">Done</option>
-        </select>
-        <select className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)]" value={priority} onChange={(e) => setPriority(e.target.value)}>
-          <option value="">Any priority</option>
-          <option value="high">High</option>
-          <option value="med">Medium</option>
-          <option value="low">Low</option>
-          <option value="none">None</option>
-        </select>
-        {narrowed && (
-          <button className="cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)] px-[11px] py-[5px] text-[12px] font-semibold text-[var(--text2)] transition-colors duration-150 hover:bg-[var(--bg3)] hover:text-[var(--text)] [&>option]:bg-[var(--bg2)] border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)] text-[var(--accent)] hover:bg-[rgba(79,142,247,.15)] hover:text-[var(--accent)]" onClick={() => { setQ(''); setStatus(''); setPriority(''); }}>
-            Clear
-          </button>
-        )}
-        <SavedViews tab={tab} filters={filters} onApply={applyFilters} />
+      {/* The count says BOTH numbers while a filter is on. A single count beside a
+          filtered list reads as the total and quietly understates the work. With no
+          filter it falls back to the shell's "N in this view · M tracked", which is the
+          other pair worth knowing. */}
+      <PageHead
+        title={heading}
+        count={narrowed ? `${sorted.length} of ${list.length}` : subtitle}
+      >
         {/* .bd-search is KEPT as a hook, not styling: Shortcuts.tsx resolves the '/'
             shortcut with querySelector('#content .bd-search'), so renaming it away
             silently kills search-on-slash. */}
-        <input
-          className="bd-search ml-auto min-w-[200px] rounded-[var(--radius)]
-            border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1.5
-            text-[12px] text-[var(--text)]"
-          value={q} onChange={(e) => setQ(e.target.value)}
+        <SearchField
+          className="bd-search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
           placeholder="Search task / client / person…"
         />
+      </PageHead>
+
+      <div className="mb-[18px] mt-4 flex flex-wrap items-center gap-2">
+        {/* Listboxes, not native selects — see components/ui/listbox.tsx. The empty
+            value is a real option ("Any status") rather than a placeholder, because
+            clearing a filter has to be reachable from inside the list. */}
+        <Listbox
+          value={status}
+          onChange={setStatus}
+          ariaLabel="Filter by status"
+          options={[
+            { value: '', label: 'Any status' },
+            { value: 'open', label: 'Open' },
+            { value: 'inprogress', label: 'In Progress' },
+            { value: 'review', label: 'In Review' },
+            { value: 'blocked', label: 'Blocked' },
+            { value: 'done', label: 'Done' },
+          ]}
+        />
+        <Listbox
+          value={priority}
+          onChange={setPriority}
+          ariaLabel="Filter by priority"
+          options={[
+            { value: '', label: 'Any priority' },
+            { value: 'high', label: 'High' },
+            { value: 'med', label: 'Medium' },
+            { value: 'low', label: 'Low' },
+            { value: 'none', label: 'None' },
+          ]}
+        />
+        {narrowed && (
+          <FilterChip on onClick={() => { setQ(''); setStatus(''); setPriority(''); }}>
+            Clear
+          </FilterChip>
+        )}
+        <div className="ml-auto"><SavedViews tab={tab} filters={filters} onApply={applyFilters} /></div>
       </div>
 
       <TaskTable

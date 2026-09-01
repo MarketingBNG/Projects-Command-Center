@@ -583,6 +583,11 @@ export function getTabsForRole(role: Role | null, name: string): Tab[] {
     { id: 'today',    label: 'Today',                                  icon: '☀️' },
     { id: 'tomorrow', label: 'Tomorrow',                               icon: '🌅' },
     { id: 'week',     label: 'This Week',                              icon: '📅' },
+    // v30 (glass revamp): read-only aggregate over the SAME tracked set every other tab
+    // uses. Leaders and managers only — it reports completion by person and open work by
+    // client, which is a view of the team rather than of your own plate, and members do
+    // not see the team.
+    { id: 'insights', label: 'Insights',                               icon: '📈' },
     { id: 'overdue',  label: 'Pending / Overdue',                      icon: '🔴' },
     { id: 'stalled',  label: 'Gone Quiet (14d+)',                      icon: '🕸️' },
     { id: 'alerts',   label: getDisplayLabel(role, name, 'alertsTab'), icon: '🔔' },
@@ -596,6 +601,7 @@ export function getTabsForRole(role: Role | null, name: string): Tab[] {
     { id: 'today',    label: 'Today',            icon: '☀️' },
     { id: 'tomorrow', label: 'Tomorrow',         icon: '🌅' },
     { id: 'week',     label: 'This Week',        icon: '📅' },
+    { id: 'insights', label: 'Insights',         icon: '📈' },
     { id: 'overdue',  label: 'Pending / Overdue', icon: '🔴' },
     { id: 'stalled',  label: 'Gone Quiet (14d+)', icon: '🕸️' },
     { id: 'all',      label: 'All Tasks',        icon: '📋' },

@@ -242,11 +242,11 @@ export function boardWorkingSet(tracked: Task[], filter: string, now: number = D
  *  carries a chip saying why it is here. Port of evidenceChips (index.html:2021). */
 export function evidenceChips(t: Task, now: number = Date.now()): [string, string][] {
   const out: [string, string][] = [];
-  if (String(t.zohoStatus || '').toLowerCase().includes('progress')) out.push(['In Progress', 'var(--accent)']);
-  if (isTouchedWithin(t, 1, now)) out.push(['Touched today', 'var(--green)']);
-  else if (isTouchedWithin(t, 7, now)) out.push([`Touched ${daysSinceTouch(t, now)}d ago`, 'var(--text3)']);
-  if (hasLoggedTime(t)) out.push([`${logHoursText(t.logHours)} logged`, 'var(--purple)']);
-  if (String(t.priority || '').toLowerCase() === 'high') out.push(['Urgent', 'var(--red)']);
+  if (String(t.zohoStatus || '').toLowerCase().includes('progress')) out.push(['In Progress', 'var(--gl-link)']);
+  if (isTouchedWithin(t, 1, now)) out.push(['Touched today', 'var(--gl-green)']);
+  else if (isTouchedWithin(t, 7, now)) out.push([`Touched ${daysSinceTouch(t, now)}d ago`, 'var(--gl-sub)']);
+  if (hasLoggedTime(t)) out.push([`${logHoursText(t.logHours)} logged`, 'var(--gl-purple)']);
+  if (String(t.priority || '').toLowerCase() === 'high') out.push(['Urgent', 'var(--gl-red)']);
   return out;
 }
 
@@ -448,7 +448,8 @@ export function boardVisible(tasks: Task[], user: CurrentUser): Task[] {
 // The number on each sidebar badge, and the number the topbar reports for the view
 // someone is looking at.
 //
-// This map used to be a local `badges` object inside components/Sidebar.tsx, which meant
+// This map used to be a local `badges` object inside the sidebar (deleted Sep 2026 with
+// the glass revamp; its navigation is components/Topbar.tsx now), which meant
 // the topbar had no way to say how big the current view was and said "2,274 tasks in
 // view" on every screen instead — including the Board, which printed 123 two lines
 // below it. Two numbers for one view, one of them wrong everywhere. Lifted here so both
@@ -481,6 +482,11 @@ export function viewCounts(
     // again the moment either definition changes.
     active:   activeNowTasks(tracked).length,
     stalled:  stalledTasks(tracked, 14).length,
+    // v30: the number Insights puts at the top of its own page, from the same predicate
+    // the view filters on. Deliberately NOT `tracked.length` — that is `all`, and the
+    // Insights page is entirely about OPEN work, so a badge counting closed-inclusive
+    // totals would be larger than every figure on the page it opens.
+    insights: tracked.filter(isOpenTask).length,
     // Board had the SAME defect the v27.23 note above describes, and it outlived the
     // fix: there was no `board` key, so the lookup was undefined, the falsy branch ran,
     // and the tab wore a hardcoded grey 0 while the Board listed the whole team's open
@@ -513,6 +519,7 @@ export const VIEW_COUNT_HINT: Record<string, string> = {
   tomorrow: 'due tomorrow',
   week:     'due in the next 7 days, plus anything already in progress',
   overdue:  'past their due date and not complete',
+  insights: 'open tasks summarised on that page',
   stalled:  'open with no activity for 14 days or more',
   alerts:   "tasks needing a partner's attention",
   all:      'every open task the roster owns',

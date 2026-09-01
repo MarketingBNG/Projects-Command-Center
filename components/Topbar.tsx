@@ -1,106 +1,275 @@
 'use client';
 
-// Port of renderTopbar (public/index.html:2993-3020).
-// The 🔑 service-token button is gone: the Zoho refresh token now lives server-side
-// only and there is no browser OAuth flow left to drive from here.
+// The whole app chrome. This used to be a title bar beside a 220px left sidebar; the glass
+// revamp deletes the sidebar and moves navigation up here as a centred pill group with a
+// More dropdown (spec §6).
+//
+// Left → right: logo pill · spacer · nav pills · spacer · sync label · alerts bell · avatar.
+//
+// TWO HOOKS IN HERE ARE HARNESS CONTRACTS, NOT STYLING:
+//   * `.nav-item` and `.active` moved onto the pills from the old sidebar rows.
+//     tools/visual/shoot.mjs waits on '.nav-item' and names EVERY screenshot from
+//     '.nav-item.active' innerText. Drop them and the entire baseline renames to
+//     'unknown' and the diff is pure noise.
+//   * `.sync-pill` is in that file's VOLATILE list and is hidden before each shot, because
+//     "Synced 3m ago" changes between runs. The sync label keeps the class even though it
+//     is no longer pill-shaped.
 
+import { useMemo } from 'react';
+import { Bell, ChevronDown, RefreshCw } from 'lucide-react';
 import Clock from './Clock';
-import { ActionButton } from '@/components/ui/action';
+import ProfileMenu from './ProfileMenu';
+import { Menu, MenuContent, MenuCount, MenuItem, MenuTrigger } from '@/components/ui/menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { freshnessDisplay } from '@/lib/freshness';
 import { useStore } from '@/lib/store';
-import { getTabsForRole, isFullAccess } from '@/lib/roles';
-import type { CurrentUser } from '@/lib/types';
+import { findUserByEmail, getDisplayLabel, getOwnTasks, getTabsForRole, getTrackedTasks, isFullAccess, isManager } from '@/lib/roles';
+import { VIEW_COUNT_HINT, viewCounts } from '@/lib/tasks';
+import type { CurrentUser, Task } from '@/lib/types';
 
 export type SyncState = 'ok' | 'warn' | 'fail';
 
+// The six that get a pill. Everything else falls into More.
+//
+// FILTERED AGAINST THE ROLE'S ACTUAL TABS, never used as the list itself: getTabsForRole
+// gives partners 12 tabs, managers 10 and members 8, and members have no 'alerts' at all.
+// Hardcoding the six the way the prototype does would render a dead Alerts pill for every
+// member in the roster.
+const PRIMARY = ['mywork', 'board', 'today', 'week', 'insights', 'alerts'];
+
+/** Snapshot-age tones for the sync label, keyed by freshnessDisplay()'s `dot`. */
+const FRESH_TONE = { yellow: 'var(--gl-amber)', red: 'var(--gl-red)' };
+
 export default function Topbar({
-  user, subtitle, alertCount, sync, syncText, unknownSince, onOpenSettings, onShowDebug, onSignOut,
+  user, alertCount, canCreate, requestCount, sync, syncText, unknownSince,
+  onRefresh, onAddTask, onRequestTask, onOpenRequests, onOpenSettings, onShowDebug, onSignOut,
 }: {
   user: CurrentUser;
-  subtitle: string;
   alertCount: number;
+  /** False for members, who cannot write to Zoho at all. */
+  canCreate: boolean;
+  /** Open task requests waiting for this leader. 0 for members. */
+  requestCount: number;
   sync: SyncState;
   syncText: string;
   /** When this tab first saw a snapshot with no build time — see lib/freshness.ts. */
   unknownSince: number | null;
+  onRefresh: () => void;
+  onAddTask: () => void;
+  onRequestTask: () => void;
+  onOpenRequests: () => void;
   onOpenSettings: () => void;
   onShowDebug: () => void;
   onSignOut: () => void;
 }) {
   const { state, dispatch } = useStore();
   const full = isFullAccess(user.role);
+  const manager = isManager(user.role);
 
-  // The title comes from getTabsForRole — the SAME list the sidebar builds its nav
-  // from — rather than a hand-written map beside it. The map had no entry for `board`,
-  // `active` or `stalled`, so all three fell through to the generic 'Tasks' fallback and
-  // the Board's header read "Tasks" while the sidebar row beside it read "Board". A
-  // second spelling of a list of tab names is the same mistake as a second spelling of a
-  // status rule (see normStat in lib/format.ts); the fallback below now only fires for a
-  // tab id that does not exist at all.
-  //
-  // getTabsForRole already applies the per-role label — Partner Alerts is "Partner
-  // Alerts" for a partner and something else for a manager — which is what the
-  // getDisplayLabel call here used to do for that one tab, and only that one.
-  const tab = getTabsForRole(user.role, user.name).find((t) => t.id === state.activeTab);
+  const tabs = getTabsForRole(user.role, user.name);
+  const primary = tabs.filter((t) => PRIMARY.includes(t.id));
+  const overflow = tabs.filter((t) => !PRIMARY.includes(t.id));
+
+  // The same counts the sidebar used to show, from the same function. Moved, not
+  // reimplemented — a second spelling of a count is how two places start disagreeing.
+  const tracked: Task[] = useMemo(() => getTrackedTasks(state.tasks, user), [state.tasks, user]);
+  const badges = useMemo(
+    () => viewCounts(tracked, getOwnTasks(tracked, user), { alertCount, boardFilter: state.boardFilter, user }),
+    [tracked, user, alertCount, state.boardFilter],
+  );
+
+  // When a More item is the active view, the button wears that item's label instead of
+  // "More" — otherwise the whole nav reads as if nothing is selected.
+  const activeOverflow = overflow.find((t) => t.id === state.activeTab);
+
+  const entry = findUserByEmail(user.email);
+  const initials = entry?.initials
+    || user.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const roleLabel = full
+    ? (entry?.displayRole || getDisplayLabel(user.role, user.name, 'roleTitle'))
+    : manager ? `${user.team} — Manager` : user.team;
 
   // v27.55 — one honest clock. While a sweep is running (`sync` is 'warn'/'fail') the
-  // caller's own message wins, because it is reporting live progress. Otherwise the pill
+  // caller's own message wins, because it is reporting live progress. Otherwise the label
   // reads the snapshot's real age, so it can never disagree with the stale banner.
   const fresh = freshnessDisplay(state.snapshotBuilt, unknownSince, full);
   const useOwn = sync !== 'ok' && !!syncText;
-  const pillText = useOwn ? syncText : fresh.pillText;
-  // The dot is 6px round and coloured by state. `fresh.dot` is '', 'yellow' or 'red',
-  // which used to be appended as a class; here it maps to the token directly so the
-  // colour lives with the markup rather than in a class name that has to be looked up.
-  const DOT: Record<string, string> = {
-    '': 'bg-[var(--green)]', yellow: 'bg-[var(--yellow)]', red: 'bg-[var(--red)]',
-  };
-  const dotColor = useOwn
-    ? (sync === 'warn' ? DOT.yellow : DOT.red)
-    : (DOT[fresh.dot || ''] ?? DOT['']);
+  const syncLabel = useOwn ? syncText : fresh.pillText;
+  const syncTone = useOwn
+    ? (sync === 'warn' ? 'var(--gl-amber)' : 'var(--gl-red)')
+    // fresh.dot is '' | 'yellow' | 'red'; the empty string is the healthy case, so the
+    // lookup has to be able to miss and fall through to green rather than be indexed by
+    // a key the map is required to have.
+    : ((FRESH_TONE as Record<string, string>)[fresh.dot || ''] ?? 'var(--gl-green)');
+
+  const go = (tab: string) => dispatch({ type: 'switchTab', tab });
 
   return (
-    // id="topbar" is kept: it is a styling hook no longer, but #tb-sub, #sync-dot and
-    // #sync-text are queried elsewhere and the harness hides .sync-pill by selector.
-    <div id="topbar" className="flex min-h-[52px] flex-shrink-0 flex-wrap items-center gap-2.5
-      border-b border-[var(--border)] bg-[var(--bg2)] px-5">
-      <div>
-        <div className="text-[15px] font-semibold text-[var(--text)]">{tab?.label || 'Tasks'}</div>
-        <div className="text-[11px] text-[var(--text3)]" id="tb-sub">{subtitle}</div>
+    <div
+      id="topbar"
+      // Not a card: the topbar sits ON the canvas, which is why the text tokens below are
+      // --gl-on-canvas and --gl-sub rather than the card inks. Only the nav group and the
+      // controls carry a surface.
+      className="flex min-h-[64px] flex-shrink-0 flex-wrap items-center gap-3 px-5 py-2"
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="sb-pulse" />
+        <div className="min-w-0">
+          <div className="truncate text-[12px] font-semibold uppercase tracking-[0.1em] text-[var(--gl-sub)]">
+            BNG Advisors · USAIndiaCFO
+          </div>
+          <div className="truncate text-[14px] font-semibold text-[var(--gl-on-canvas)]">
+            Command Center
+          </div>
+        </div>
       </div>
+
       <div className="flex-1" />
 
-      <Clock />
-      <div className="sync-pill flex items-center gap-1.5 rounded-[20px] border
-        border-[var(--border)] px-2.5 py-1 text-[12px] text-[var(--text2)]">
-        <div className={`size-1.5 rounded-full ${dotColor}`} id="sync-dot" />
-        <span id="sync-text">{pillText}</span>
-      </div>
+      {/* THE NAV GROUP. order-10/w-full is the mid-width behaviour from spec §6: below
+          about 1100px the pills stop competing with the logo and the controls for the same
+          row and take a full-width scrolling row of their own. */}
+      <nav
+        aria-label="Views"
+        className="order-10 flex w-full items-center gap-1 overflow-x-auto rounded-full border
+          border-[var(--gl-line)] bg-[var(--gl-nav-bg)] gl-blur p-1 shadow-[var(--gl-shadow)]
+          xl:order-none xl:w-auto xl:overflow-visible"
+      >
+        {primary.map((t) => {
+          const active = state.activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              id={`nav-${t.id}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => go(t.id)}
+              title={VIEW_COUNT_HINT[t.id] ? `${t.label}: ${badges[t.id] ?? 0} ${VIEW_COUNT_HINT[t.id]}` : t.label}
+              className={`nav-item ${active ? 'active' : ''} flex min-h-11 shrink-0 cursor-pointer
+                appearance-none items-center gap-1.5 whitespace-nowrap rounded-full border-0
+                px-4 text-[13px] transition-colors ${
+                active
+                  ? 'bg-[var(--gl-pill-bg)] font-semibold text-[var(--gl-pill-fg)]'
+                  : 'bg-transparent font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
+              }`}
+            >
+              {t.label}
+              {/* Alerts is the one pill that carries a count. The others have one too, but
+                  putting six numbers in the group turns a navigation bar into a dashboard
+                  and none of them reads. The rest live in More, where there is room, and
+                  in the title above. */}
+              {t.id === 'alerts' && alertCount > 0 && (
+                <span
+                  className="grid h-[18px] min-w-[18px] place-items-center rounded-full px-1
+                    text-[12px] font-bold"
+                  style={{
+                    background: active ? 'var(--gl-pill-fg)' : 'var(--gl-acc)',
+                    color: active ? 'var(--gl-pill-bg)' : 'var(--gl-pill-fg)',
+                  }}
+                >
+                  {alertCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
 
-      {full && alertCount > 0 && (
-        // A BUTTON, not a div. This was `<div onClick>` with no role, no tabIndex and no
-        // key handler — the only route to the Partner Alerts view from the topbar, styled
-        // to look interactive, and unreachable by keyboard or screen reader. The element
-        // change is invisible: the classes below are the same ones it always carried, plus
-        // a border-none reset so the button element does not acquire a second edge.
-        <button
-          type="button"
-          aria-label={`${alertCount} partner alert${alertCount !== 1 ? 's' : ''} — open the alerts view`}
-          onClick={() => dispatch({ type: 'switchTab', tab: 'alerts' })}
-          className="flex cursor-pointer items-center gap-1.5 rounded-[20px]
-            border border-[rgba(239,68,68,.3)] bg-[rgba(239,68,68,.1)] px-3 py-1
-            text-[12px] font-semibold text-[var(--red)] transition-colors duration-150
-            hover:bg-[rgba(239,68,68,.2)]"
-        >
-          🔴 {alertCount} Alert{alertCount !== 1 ? 's' : ''}
-        </button>
+        {overflow.length > 0 && (
+          <Menu>
+            <MenuTrigger
+              // The `.nav-item active` pair goes on the TRIGGER when a More item is
+              // selected, not on the item inside the closed menu — the harness reads the
+              // visible active label, and the menu content is not in the DOM until opened.
+              className={`nav-item ${activeOverflow ? 'active' : ''} flex min-h-11 shrink-0
+                cursor-pointer appearance-none items-center gap-1 whitespace-nowrap rounded-full
+                border-0 px-4 text-[13px] transition-colors ${
+                activeOverflow
+                  ? 'bg-[var(--gl-pill-bg)] font-semibold text-[var(--gl-pill-fg)]'
+                  : 'bg-transparent font-medium text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'
+              }`}
+            >
+              {activeOverflow?.label ?? 'More'}
+              <ChevronDown size={14} aria-hidden />
+            </MenuTrigger>
+            <MenuContent align="center">
+              {overflow.map((t) => (
+                <MenuItem
+                  key={t.id}
+                  onSelect={() => go(t.id)}
+                  className={state.activeTab === t.id ? 'bg-[var(--gl-soft)] font-semibold text-[var(--gl-ink)]' : ''}
+                >
+                  {t.label}
+                  <MenuCount>{badges[t.id] ?? 0}</MenuCount>
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        )}
+      </nav>
+
+      <div className="flex-1" />
+
+      {/* Kept from the old topbar, and not part of spec §6's layout — the prototype has no
+          clock. It stays because it is a real feature people read, and because #clock is in
+          the screenshot harness's VOLATILE list: a per-second value would make every shot
+          differ from every other one, and the mask is keyed on that ID. */}
+      <Clock />
+
+      {/* The sync label. A button, because it refreshes — it was a static pill before and
+          the only way to force a refresh was the settings drawer. Hidden below the mobile
+          breakpoint, per spec §6: it is the first thing worth dropping when the row is
+          tight, because the stale banner says the same thing louder when it matters. */}
+      <button
+        type="button"
+        onClick={onRefresh}
+        title="Read-only mirror of Zoho Projects — click to refresh"
+        className="sync-pill hidden min-h-11 cursor-pointer appearance-none items-center gap-1.5
+          rounded-full border-0 bg-transparent px-2 text-[12px] text-[var(--gl-on-canvas)]
+          hover:bg-[var(--gl-soft)] sm:flex"
+      >
+        <RefreshCw size={13} aria-hidden style={{ color: syncTone }} />
+        <span id="sync-text">{syncLabel}</span>
+      </button>
+
+      {full && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() => go('alerts')}
+              aria-label={`${alertCount} partner alert${alertCount !== 1 ? 's' : ''} — open the alerts view`}
+              className="relative grid size-11 cursor-pointer appearance-none place-items-center
+                rounded-full border-0 bg-transparent p-0 text-[var(--gl-on-canvas)]
+                hover:bg-[var(--gl-soft)]"
+            >
+              <Bell size={17} aria-hidden />
+              {alertCount > 0 && (
+                <span
+                  className="absolute right-1.5 top-1.5 size-2 rounded-full"
+                  style={{ background: 'var(--gl-red)' }}
+                />
+              )}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{alertCount} alert{alertCount !== 1 ? 's' : ''}</TooltipContent>
+        </Tooltip>
       )}
-      {/* aria-label on both: the glyph IS the label on these two, so without it a screen
-          reader announces "gear" and "bug" — or nothing, depending on the emoji's own
-          name — for the settings and debug controls. */}
-      {full && <ActionButton aria-label="Settings" title="Settings" onClick={onOpenSettings}>⚙</ActionButton>}
-      <ActionButton className="text-[11px]" aria-label="Show fetch debug info" title="Show fetch debug info" onClick={onShowDebug}>🐛</ActionButton>
-      <ActionButton look="danger" onClick={onSignOut}>Sign Out</ActionButton>
+
+      <ProfileMenu
+        user={user}
+        initials={initials}
+        roleLabel={roleLabel}
+        full={full}
+        canCreate={canCreate}
+        manager={manager}
+        requestCount={requestCount}
+        onAddTask={onAddTask}
+        onRequestTask={onRequestTask}
+        onOpenRequests={onOpenRequests}
+        onOpenSettings={onOpenSettings}
+        onShowDebug={onShowDebug}
+        onSignOut={onSignOut}
+      />
     </div>
   );
 }

@@ -98,8 +98,8 @@ export default function SavedViews({ tab, filters, onApply }: {
           className={`group/sv flex items-center gap-1 rounded-[var(--radius)] border
             px-2 py-[5px] text-[12px] font-semibold transition-colors ${
             active?.name === v.name
-              ? 'border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)] text-[var(--accent)]'
-              : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)] hover:bg-[var(--bg3)] hover:text-[var(--text)]'}`}
+              ? 'border-[color-mix(in_oklab,var(--gl-link)_35%,transparent)] bg-[color-mix(in_oklab,var(--gl-link)_15%,transparent)] text-[var(--gl-link)]'
+              : 'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'}`}
         >
           <button
             type="button"
@@ -114,8 +114,8 @@ export default function SavedViews({ tab, filters, onApply }: {
             onClick={() => remove(v.name)}
             aria-label={`Delete the ${v.name} view`}
             className="grid size-3.5 cursor-pointer appearance-none place-items-center
-              border-0 bg-transparent p-0 text-[var(--text3)] opacity-0
-              transition-opacity hover:text-[var(--red)] group-hover/sv:opacity-100"
+              border-0 bg-transparent p-0 text-[var(--gl-sub)] opacity-0
+              transition-opacity hover:text-[var(--gl-red)] group-hover/sv:opacity-100"
           >
             <X size={11} />
           </button>
@@ -133,16 +133,16 @@ export default function SavedViews({ tab, filters, onApply }: {
               if (e.key === 'Escape') { setNaming(false); setName(''); }
             }}
             placeholder="Name this view"
-            className="w-[130px] rounded-[var(--radius)] border border-[var(--border)]
-              bg-[var(--bg2)] px-2 py-[5px] text-[12px] text-[var(--text)]"
+            className="w-[130px] rounded-[var(--radius)] border border-[var(--gl-line)]
+              bg-[var(--gl-card)] gl-blur px-2 py-[5px] text-[12px] text-[var(--gl-ink)]"
           />
           <button
             type="button"
             onClick={save}
             aria-label="Save this view"
             className="grid size-6 cursor-pointer appearance-none place-items-center
-              rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--accent)]
-              transition-colors hover:bg-[var(--bg3)]"
+              rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--gl-link)]
+              transition-colors hover:bg-[var(--gl-soft)]"
           >
             <Check size={13} />
           </button>
@@ -158,9 +158,9 @@ export default function SavedViews({ tab, filters, onApply }: {
                 onClick={() => setNaming(true)}
                 aria-label="Save these filters as a view"
                 className="grid size-[26px] cursor-pointer appearance-none place-items-center
-                  rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg2)]
-                  p-0 text-[var(--text3)] transition-colors hover:bg-[var(--bg3)]
-                  hover:text-[var(--text)]"
+                  rounded-[var(--radius)] border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur
+                  p-0 text-[var(--gl-sub)] transition-colors hover:bg-[var(--gl-soft)]
+                  hover:text-[var(--gl-ink)]"
               >
                 <Bookmark size={13} />
               </button>

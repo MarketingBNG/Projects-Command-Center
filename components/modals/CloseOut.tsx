@@ -34,9 +34,9 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
   done: '✓ Done', carry: '→ Carry', blocked: '✕ Blocked',
 };
 const OUTCOME_ON: Record<Outcome, string> = {
-  done: 'border-[var(--green)] bg-[var(--green)] text-white',
-  carry: 'border-[var(--accent)] bg-[var(--accent)] text-white',
-  blocked: 'border-[var(--red)] bg-[var(--red)] text-white',
+  done: 'border-[var(--gl-green)] bg-[var(--gl-green)] text-white',
+  carry: 'border-[var(--gl-acc)] bg-[var(--gl-pill-bg)] text-[var(--gl-pill-fg)]',
+  blocked: 'border-[var(--gl-red)] bg-[var(--gl-red)] text-white',
 };
 
 interface DayRow { taskId: string; name: string; minutes: number; outcome: string }
@@ -179,26 +179,26 @@ export default function CloseOut({
       title={`🌙 Close out — ${today}`}>
       <div className="max-h-[60vh] overflow-y-auto">
         <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs font-bold
-          uppercase tracking-[0.05em] text-[var(--text3)]">
+          uppercase tracking-[0.05em] text-[var(--gl-sub)]">
           Today · <span className="normal-case">{fmtMinutes(loggedMinutes)}</span> logged ·{' '}
-          <span className="font-semibold normal-case text-[var(--orange)]">
+          <span className="font-semibold normal-case text-[var(--gl-orange)]">
             {fmtMinutes(unallocated)} unallocated
           </span>
         </div>
 
         {loading ? (
-          <div className="py-2.5 text-[13px] text-[var(--text3)]">Loading today’s time…</div>
+          <div className="py-2.5 text-[13px] text-[var(--gl-sub)]">Loading today’s time…</div>
         ) : loadError ? (
-          <div className="py-2.5 text-[13px] text-[var(--red)]">{loadError}</div>
+          <div className="py-2.5 text-[13px] text-[var(--gl-red)]">{loadError}</div>
         ) : rows.length === 0 ? (
-          <div className="py-2.5 text-[13px] text-[var(--text3)]">No time logged today.</div>
+          <div className="py-2.5 text-[13px] text-[var(--gl-sub)]">No time logged today.</div>
         ) : rows.map((r) => (
           <div key={r.taskId} className="flex items-center gap-2.5 border-b
-            border-[var(--border)] py-2">
+            border-[var(--gl-line)] py-2">
             <div className="min-w-0 flex-1">
               <div className="overflow-hidden text-ellipsis whitespace-nowrap
-                text-[13px] text-[var(--text)]">{r.name}</div>
-              <div className="text-[11px] text-[var(--text3)]">{fmtMinutes(r.minutes)} logged</div>
+                text-[13px] text-[var(--gl-ink)]">{r.name}</div>
+              <div className="text-[11px] text-[var(--gl-sub)]">{fmtMinutes(r.minutes)} logged</div>
             </div>
             <div className="flex shrink-0 gap-1">
               {(['done', 'carry', 'blocked'] as Outcome[]).map((o) => (
@@ -210,7 +210,7 @@ export default function CloseOut({
                   className={`rounded-md border px-2 py-[3px] text-[11px] font-semibold ${
                     outcomes[r.taskId] === o
                       ? OUTCOME_ON[o]
-                      : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)]'}`}
+                      : 'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur text-[var(--gl-sub)]'}`}
                 >
                   {OUTCOME_LABEL[o]}
                 </button>
@@ -220,37 +220,37 @@ export default function CloseOut({
         ))}
 
         <div className="mb-2.5 mt-4 flex flex-wrap items-center gap-2 text-xs font-bold
-          uppercase tracking-[0.05em] text-[var(--text3)]">
+          uppercase tracking-[0.05em] text-[var(--gl-sub)]">
           Tomorrow — commit your hours
           {/* The bar is the point of this section: a plan that adds up to eleven hours is
               not a plan, and it has to be visible while the numbers are being typed. */}
           <span className="inline-block h-1.5 w-20 overflow-hidden rounded-[3px]
-            bg-[var(--border)] align-middle">
+            bg-[var(--gl-line)] align-middle">
             <span
-              className={`block h-full ${over ? 'bg-[var(--red)]' : 'bg-[var(--green)]'}`}
+              className={`block h-full ${over ? 'bg-[var(--gl-red)]' : 'bg-[var(--gl-green)]'}`}
               style={{ width: `${Math.min(100, Math.round((planned / capMin) * 100))}%` }}
             />
           </span>
-          <b className={`normal-case ${over ? 'text-[var(--red)]' : ''}`}>{fmtMinutes(planned)}</b>
+          <b className={`normal-case ${over ? 'text-[var(--gl-red)]' : ''}`}>{fmtMinutes(planned)}</b>
           <span className="normal-case">/ {DAILY_CAPACITY_HOURS}h</span>
         </div>
 
         {tomorrowTasks.length === 0 ? (
-          <div className="py-2.5 text-[13px] text-[var(--text3)]">
+          <div className="py-2.5 text-[13px] text-[var(--gl-sub)]">
             Nothing scheduled for tomorrow yet — add dates in Zoho, or leave this blank.
           </div>
         ) : tomorrowTasks.map((t) => (
           <div key={t.zohoTaskId} className="flex items-center gap-2.5 border-b
-            border-[var(--border)] py-2">
+            border-[var(--gl-line)] py-2">
             <div className="min-w-0 flex-1">
               <div className="overflow-hidden text-ellipsis whitespace-nowrap
-                text-[13px] text-[var(--text)]">{t.account || t.name}</div>
+                text-[13px] text-[var(--gl-ink)]">{t.account || t.name}</div>
               <div className="overflow-hidden text-ellipsis whitespace-nowrap
-                text-[11px] text-[var(--text3)]">
+                text-[11px] text-[var(--gl-sub)]">
                 {t.account ? t.name : (t.project || '')}
               </div>
             </div>
-            <label className="shrink-0 text-[11px] text-[var(--text3)]">
+            <label className="shrink-0 text-[11px] text-[var(--gl-sub)]">
               <input
                 type="number" min={0} max={MAX_PLAN_MINUTES} step={15}
                 value={plan[t.zohoTaskId] ?? 0}
@@ -260,8 +260,8 @@ export default function CloseOut({
                   // is advisory, and a typed 99999 should not silently become a day.
                   [t.zohoTaskId]: Math.max(0, Math.min(MAX_PLAN_MINUTES, parseInt(e.target.value, 10) || 0)),
                 }))}
-                className="mr-1 w-16 rounded-md border border-[var(--border)]
-                  bg-[var(--bg2)] px-1.5 py-1 text-xs text-[var(--text)]"
+                className="mr-1 w-16 rounded-md border border-[var(--gl-line)]
+                  bg-[var(--gl-card)] gl-blur px-1.5 py-1 text-xs text-[var(--gl-ink)]"
                 aria-label={`Minutes planned for ${t.name}`}
               />
               min
@@ -270,7 +270,7 @@ export default function CloseOut({
         ))}
       </div>
 
-      <div className="mt-3.5 flex justify-end gap-2 border-t border-[var(--border)] pt-3.5">
+      <div className="mt-3.5 flex justify-end gap-2 border-t border-[var(--gl-line)] pt-3.5">
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
         <button type="button" className="btn primary" onClick={submit} disabled={busy}>
           {busy ? 'Saving…' : 'Submit'}

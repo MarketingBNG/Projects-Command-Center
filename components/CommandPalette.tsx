@@ -134,12 +134,12 @@ export default function CommandPalette({
                     className="gap-2"
                   >
                     <span className="min-w-0 flex-1 truncate">{t.name || '(untitled)'}</span>
-                    <span className="shrink-0 truncate text-[11px] text-[var(--text3)]">
+                    <span className="shrink-0 truncate text-[11px] text-[var(--gl-sub)]">
                       {t.account || t.project || ''}
                     </span>
                     {late > 0
-                      ? <span className="shrink-0 text-[11px] font-semibold text-[var(--red)]">{late}d late</span>
-                      : <span className="shrink-0 text-[11px] text-[var(--text3)]">{statLabel(String(t.status))}</span>}
+                      ? <span className="shrink-0 text-[11px] font-semibold text-[var(--gl-red)]">{late}d late</span>
+                      : <span className="shrink-0 text-[11px] text-[var(--gl-sub)]">{statLabel(String(t.status))}</span>}
                   </CommandItem>
                 );
               })}
@@ -164,9 +164,9 @@ export default function CommandPalette({
                       <span className="text-[15px]">{t.icon}</span>
                       <span className="flex-1">{t.label}</span>
                       {state.activeTab === t.id && (
-                        <span className="text-[11px] text-[var(--text3)]">current</span>
+                        <span className="text-[11px] text-[var(--gl-sub)]">current</span>
                       )}
-                      {i < 9 && <span className="text-[11px] text-[var(--text3)]">{i + 1}</span>}
+                      {i < 9 && <span className="text-[11px] text-[var(--gl-sub)]">{i + 1}</span>}
                     </CommandItem>
                   ))}
                 </CommandGroup>
@@ -192,7 +192,7 @@ export default function CommandPalette({
                   {shown.map((a) => (
                     <CommandItem key={a.id} value={`action-${a.id}`} onSelect={() => run(a.go)}>
                       <span className="flex-1">{a.label}</span>
-                      {a.hint && <span className="text-[11px] text-[var(--text3)]">{a.hint}</span>}
+                      {a.hint && <span className="text-[11px] text-[var(--gl-sub)]">{a.hint}</span>}
                     </CommandItem>
                   ))}
                 </CommandGroup>
@@ -200,6 +200,13 @@ export default function CommandPalette({
             );
           })()}
         </CommandList>
+        {/* The hint line is LITERAL, spelled exactly as spec section 7 requires. It is
+            the only place the app tells anyone that 1-6 switch views, and the shortcut
+            works everywhere, not just in here - which is what "anywhere" is doing in
+            the sentence. 12px, like everything else. */}
+        <div className="border-t border-[var(--gl-line)] px-[18px] py-2.5 text-[12px] text-[var(--gl-sub)]">
+          ↑↓ navigate · Enter open · Esc close · 1–6 switch views anywhere
+        </div>
       </>
     </CommandDialog>
   );

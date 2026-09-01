@@ -122,10 +122,10 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
 
   const ago = Math.round((now - baseline.at) / 3600000);
   const parts: { label: string; tone: string }[] = [];
-  if (counts.newlyOverdue) parts.push({ label: `${counts.newlyOverdue} newly overdue`, tone: 'text-[var(--red)]' });
-  if (counts.done) parts.push({ label: `${counts.done} completed`, tone: 'text-[var(--green)]' });
-  if (counts.appeared) parts.push({ label: `${counts.appeared} new`, tone: 'text-[var(--accent)]' });
-  if (counts.moved) parts.push({ label: `${counts.moved} rescheduled`, tone: 'text-[var(--text2)]' });
+  if (counts.newlyOverdue) parts.push({ label: `${counts.newlyOverdue} newly overdue`, tone: 'text-[var(--gl-red)]' });
+  if (counts.done) parts.push({ label: `${counts.done} completed`, tone: 'text-[var(--gl-green)]' });
+  if (counts.appeared) parts.push({ label: `${counts.appeared} new`, tone: 'text-[var(--gl-link)]' });
+  if (counts.moved) parts.push({ label: `${counts.moved} rescheduled`, tone: 'text-[var(--gl-sub)]' });
 
   return (
     <AnimatePresence initial={false}>
@@ -135,10 +135,10 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
         exit={{ opacity: 0 }}
         transition={when(still, MOVE)}
         className="mb-[14px] flex flex-wrap items-center gap-x-3 gap-y-1.5
-          rounded-[var(--radius2)] border border-[var(--border)] border-l-[3px]
-          border-l-[var(--accent)] bg-[var(--bg2)] px-[14px] py-2.5"
+          rounded-[var(--radius2)] border border-[var(--gl-line)] border-l-[3px]
+          border-l-[var(--gl-acc)] bg-[var(--gl-card)] gl-blur px-[14px] py-2.5"
       >
-        <span className="text-[11px] uppercase tracking-[0.06em] text-[var(--text3)]">
+        <span className="text-[11px] uppercase tracking-[0.06em] text-[var(--gl-sub)]">
           Since you last looked{ago >= 1 ? ` · ${ago}h` : ''}
         </span>
         {parts.map((p) => (
@@ -148,7 +148,7 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
         {/* The newly-overdue rows are the only ones worth a jump: completed work needs no
             action, and new arrivals are already at the top of their own views. */}
         {counts.newlyOverdue > 0 && (
-          <span className="flex items-center gap-1 text-[11px] text-[var(--text3)]">
+          <span className="flex items-center gap-1 text-[11px] text-[var(--gl-sub)]">
             <ArrowRight size={11} />
             check Pending / Overdue
           </span>
@@ -158,8 +158,8 @@ export default function WhatChanged({ tasks }: { tasks: Task[] }) {
           onClick={() => setDismissed(true)}
           aria-label="Dismiss"
           className="grid size-5 cursor-pointer appearance-none place-items-center
-            rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--text3)]
-            transition-colors hover:bg-[var(--bg3)] hover:text-[var(--text)]"
+            rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--gl-sub)]
+            transition-colors hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]"
         >
           <X size={12} />
         </button>

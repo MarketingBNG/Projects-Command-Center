@@ -32,7 +32,7 @@ export function MemberCard({ className, children }: {
     // can column-break, and a card split across a break is unreadable.
     <div className={cn(
       'member-task-box overflow-hidden rounded-[var(--radius2)] border',
-      'border-[var(--border)] bg-[var(--bg2)] [break-inside:avoid]',
+      'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur [break-inside:avoid]',
       className,
     )}>
       {children}
@@ -59,12 +59,12 @@ export function MemberCardHeader({
   sub: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2.5 border-b border-[var(--border)]
-      bg-[var(--bg3)] px-[14px] py-2.5">
+    <div className="flex items-center gap-2.5 border-b border-[var(--gl-line)]
+      bg-[var(--gl-soft)] px-[14px] py-2.5">
       <Avatar initials={initials} style={avatarStyle} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold text-[var(--text)]">{name}</div>
-        <div className="text-[10px] text-[var(--text3)]">{role}</div>
+        <div className="text-[13px] font-semibold text-[var(--gl-ink)]">{name}</div>
+        <div className="text-[10px] text-[var(--gl-sub)]">{role}</div>
       </div>
       <div className="shrink-0 text-right">
         <div
@@ -73,7 +73,7 @@ export function MemberCardHeader({
         >
           {count}
         </div>
-        <div className="text-[10px] text-[var(--text3)]">{sub}</div>
+        <div className="text-[10px] text-[var(--gl-sub)]">{sub}</div>
       </div>
     </div>
   );
@@ -102,7 +102,7 @@ export function MemberCardBody({ children }: { children: React.ReactNode }) {
 /** .mtb-empty — the italic "nothing here" line inside a card. */
 export function MemberCardEmpty({ children }: { children: React.ReactNode }) {
   return (
-    <div className="px-[14px] py-2.5 text-[12px] italic text-[var(--text3)]">{children}</div>
+    <div className="px-[14px] py-2.5 text-[12px] italic text-[var(--gl-sub)]">{children}</div>
   );
 }
 
@@ -123,8 +123,8 @@ export function MemberCardAdd({ onClick, children }: {
     <div
       onClick={onClick}
       className="cursor-pointer select-none rounded-b-[var(--radius2)] border-0 border-t border-dashed
-        border-[var(--border)] px-[14px] py-1.5 text-center text-[11px] text-[var(--text3)]
-        transition-colors hover:bg-[rgba(79,142,247,.06)] hover:text-[var(--accent)]"
+        border-[var(--gl-line)] px-[14px] py-1.5 text-center text-[11px] text-[var(--gl-sub)]
+        transition-colors hover:bg-[color-mix(in_oklab,var(--gl-link)_6%,transparent)] hover:text-[var(--gl-link)]"
     >
       {children}
     </div>

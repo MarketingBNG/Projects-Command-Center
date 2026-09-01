@@ -35,8 +35,8 @@ export default function EodBanner() {
   return (
     <div
       id="eod-banner"
-      className="flex flex-shrink-0 items-center gap-3 border-b border-[rgba(239,68,68,.2)]
-        bg-[linear-gradient(135deg,rgba(239,68,68,.12),rgba(245,158,11,.08))]
+      className="flex flex-shrink-0 items-center gap-3 border-b border-[color-mix(in_oklab,var(--gl-red)_20%,transparent)]
+        bg-[linear-gradient(135deg,color-mix(in_oklab,var(--gl-red)_12%,transparent),color-mix(in_oklab,var(--gl-amber)_8%,transparent))]
         px-5 py-[9px] text-[13px]"
     >
       <span id="eod-msg">{msg}</span>
@@ -46,7 +46,7 @@ export default function EodBanner() {
       <button
         type="button"
         aria-label="Dismiss this reminder"
-        className="ml-auto cursor-pointer border-none bg-transparent font-bold text-[var(--text)]"
+        className="ml-auto cursor-pointer border-none bg-transparent font-bold text-[var(--gl-ink)]"
         onClick={() => dispatch({ type: 'dismissEod' })}
       >✕</button>
     </div>

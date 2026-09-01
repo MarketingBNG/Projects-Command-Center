@@ -17,11 +17,11 @@ export default function DemoBanner({ show }: { show: boolean }) {
   return (
     <div
       className="mb-3 flex items-start gap-2.5 rounded-[var(--radius2)] border
-        border-[rgba(245,158,11,.4)] bg-[rgba(245,158,11,.08)] px-3.5 py-2.5"
+        border-[color-mix(in_oklab,var(--gl-amber)_40%,transparent)] bg-[color-mix(in_oklab,var(--gl-amber)_8%,transparent)] px-3.5 py-2.5"
       role="status"
     >
       <span aria-hidden className="text-base leading-none">🧪</span>
-      <div className="text-[13px] leading-snug text-[var(--text)]">
+      <div className="text-[13px] leading-snug text-[var(--gl-ink)]">
         <b>Sample data — not real work.</b>{' '}
         Every client name, status and due date on this screen is invented, and nothing here
         belongs to anyone. Real tasks appear once Zoho sync is connected and the first sweep

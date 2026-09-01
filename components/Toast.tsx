@@ -16,9 +16,9 @@ const ICONS: Record<ToastKind, string> = { success: '✅', error: '❌', warn: '
 
 // .toast.success / .error / .warn — each tints border, ground and text together.
 const TONE: Record<ToastKind, string> = {
-  success: 'border-[rgba(34,197,94,.4)] bg-[rgba(34,197,94,.07)] text-[var(--green)]',
-  error: 'border-[rgba(239,68,68,.4)] bg-[rgba(239,68,68,.08)] text-[var(--red)]',
-  warn: 'border-[rgba(245,158,11,.4)] bg-[rgba(245,158,11,.07)] text-[var(--yellow)]',
+  success: 'border-[color-mix(in_oklab,var(--gl-green)_40%,transparent)] bg-[color-mix(in_oklab,var(--gl-green)_7%,transparent)] text-[var(--gl-green)]',
+  error: 'border-[color-mix(in_oklab,var(--gl-red)_40%,transparent)] bg-[color-mix(in_oklab,var(--gl-red)_8%,transparent)] text-[var(--gl-red)]',
+  warn: 'border-[color-mix(in_oklab,var(--gl-amber)_40%,transparent)] bg-[color-mix(in_oklab,var(--gl-amber)_7%,transparent)] text-[var(--gl-amber)]',
 };
 const LIFETIME_MS = 3200;
 
@@ -50,7 +50,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={t.id}
             className={`flex max-w-[300px] items-center gap-2 rounded-[var(--radius)]
-              border px-[14px] py-2.5 text-[12px] shadow-[var(--shadow)]
+              border px-[14px] py-2.5 text-[12px] shadow-[var(--gl-shadow)]
               animate-[slideIn_.2s_ease] ${TONE[t.kind]}`}
           >
             <span>{ICONS[t.kind]}</span><span>{t.msg}</span>

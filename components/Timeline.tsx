@@ -122,24 +122,24 @@ export default function Timeline({
   return (
     <div id="dp-activity">
       {events.length === 0
-        ? <div style={{ fontSize: 12, color: 'var(--text3)' }}>No recorded activity for this task.</div>
+        ? <div style={{ fontSize: 12, color: 'var(--gl-sub)' }}>No recorded activity for this task.</div>
         : events.map((ev, i) => (
-          <div className="flex gap-[9px] border-b border-[var(--border)] py-[7px] last-of-type:border-b-0" key={`${ev.ms}-${i}`}>
+          <div className="flex gap-[9px] border-b border-[var(--gl-line)] py-[7px] last-of-type:border-b-0" key={`${ev.ms}-${i}`}>
             <span className="w-[18px] shrink-0 text-center text-[13px] opacity-90">{ev.icon}</span>
             <div className="min-w-0 flex-1">
-              <div className="text-[11.5px] text-[var(--text2)] [&_b]:font-semibold [&_b]:text-[var(--text)]">
+              <div className="text-[11.5px] text-[var(--gl-sub)] [&_b]:font-semibold [&_b]:text-[var(--gl-ink)]">
                 {ev.who && <b>{ev.who}</b>}
                 {ev.who && ev.unverified && (
-                  <span className="text-[10px] text-[var(--text3)]" title="Identifies the login account, not a verified person"> · account</span>
+                  <span className="text-[10px] text-[var(--gl-sub)]" title="Identifies the login account, not a verified person"> · account</span>
                 )}
                 {ev.who && ev.ms ? ' · ' : ''}
-                <span className="font-[family-name:var(--mono)] text-[10.5px] text-[var(--text3)]">{tlTime(ev.ms)}</span>
+                <span className="font-[family-name:var(--mono)] text-[10.5px] text-[var(--gl-sub)]">{tlTime(ev.ms)}</span>
               </div>
-              {ev.text && <div className="mt-0.5 break-words text-[12px] leading-[1.4] text-[var(--text2)]">{ev.text}</div>}
+              {ev.text && <div className="mt-0.5 break-words text-[12px] leading-[1.4] text-[var(--gl-sub)]">{ev.text}</div>}
             </div>
           </div>
         ))}
-      <div className="mt-2.5 border-0 border-t border-dashed border-[var(--border)] pt-2 text-[10.5px] italic leading-[1.4] text-[var(--text3)]">{caveat}</div>
+      <div className="mt-2.5 border-0 border-t border-dashed border-[var(--gl-line)] pt-2 text-[10.5px] italic leading-[1.4] text-[var(--gl-sub)]">{caveat}</div>
     </div>
   );
 }

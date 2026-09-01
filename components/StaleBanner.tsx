@@ -45,8 +45,8 @@ export default function StaleBanner({
       className={`mb-[14px] flex items-center gap-2.5 rounded-[var(--radius)]
         border px-[14px] py-[9px] text-[12.5px] ${
         banner.kind === 'refreshing'
-          ? 'border-[rgba(245,158,11,.35)] bg-[rgba(245,158,11,.12)] text-[#f7d08a]'
-          : 'border-[rgba(239,68,68,.35)] bg-[rgba(239,68,68,.12)] text-[#ffb4b4]'}`}
+          ? 'border-[color-mix(in_oklab,var(--gl-amber)_35%,transparent)] bg-[color-mix(in_oklab,var(--gl-amber)_12%,transparent)] text-[#f7d08a]'
+          : 'border-[color-mix(in_oklab,var(--gl-red)_35%,transparent)] bg-[color-mix(in_oklab,var(--gl-red)_12%,transparent)] text-[#ffb4b4]'}`}
     >
       <span>⚠️</span>
       <span id="stale-banner-txt">{banner.text}</span>
@@ -55,7 +55,7 @@ export default function StaleBanner({
           onClick={onRefresh}
           className={`ml-auto whitespace-nowrap rounded-md border-0 px-3 py-1 text-[12px]
             font-semibold text-white hover:brightness-110 ${
-            banner.kind === 'refreshing' ? 'bg-[var(--yellow)]' : 'bg-[var(--red)]'}`}
+            banner.kind === 'refreshing' ? 'bg-[var(--gl-amber)]' : 'bg-[var(--gl-red)]'}`}
         >
           Refresh now
         </button>

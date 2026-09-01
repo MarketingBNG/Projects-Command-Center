@@ -24,14 +24,14 @@ import { buildTimelogAlert, TIMELOG_COPY, type TimelogStatus } from '@/lib/timel
 import type { CurrentUser } from '@/lib/types';
 
 const wrap = (border: string): React.CSSProperties => ({
-  background: 'var(--bg2)', border: '1px solid var(--border)', borderLeft: `3px solid ${border}`,
+  background: 'var(--gl-card)', border: '1px solid var(--gl-line)', borderLeft: `3px solid ${border}`,
   borderRadius: 'var(--radius2)', padding: '12px 16px', marginBottom: 16,
-  fontSize: 13, color: 'var(--text2)', lineHeight: 1.6,
+  fontSize: 13, color: 'var(--gl-sub)', lineHeight: 1.6,
 });
 
 const inlineBtn: React.CSSProperties = {
-  background: 'none', border: '1px solid var(--border)', borderRadius: 6,
-  padding: '2px 8px', color: 'var(--text2)', cursor: 'pointer', fontSize: 12,
+  background: 'none', border: '1px solid var(--gl-line)', borderRadius: 6,
+  padding: '2px 8px', color: 'var(--gl-sub)', cursor: 'pointer', fontSize: 12,
 };
 
 export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUser; onManageLeave: () => void }) {
@@ -92,8 +92,8 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
   return (
     <>
       {a.mine && (
-        <div data-volatile style={wrap('var(--orange)')}>
-          <b style={{ color: 'var(--text)' }}>{TIMELOG_COPY.mineTitle(a.mine.range)}</b><br />
+        <div data-volatile style={wrap('var(--gl-orange)')}>
+          <b style={{ color: 'var(--gl-ink)' }}>{TIMELOG_COPY.mineTitle(a.mine.range)}</b><br />
           {TIMELOG_COPY.mineBody}{' '}
           {/* "I just logged it" — forces a rebuild past the 6h cache. Without this,
               someone who logs at 09:30 keeps reading an accusation until the cache
@@ -102,7 +102,7 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
             {busy ? 'Rechecking…' : TIMELOG_COPY.mineButton}
           </button>
           {a.mine.asOf && (
-            <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6 }}>
+            <div style={{ fontSize: 11, color: 'var(--gl-sub)', marginTop: 6 }}>
               {TIMELOG_COPY.mineAsOf(a.mine.asOf)}
             </div>
           )}
@@ -110,11 +110,11 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
       )}
 
       {a.missing && (
-        <div data-volatile style={wrap('var(--red)')}>
-          <b style={{ color: 'var(--text)' }}>{TIMELOG_COPY.missingTitle(a.missing.range)}</b><br />
-          <span style={{ color: 'var(--red)' }}>{TIMELOG_COPY.missingCount(a.missing.people.length)}</span>{' '}
+        <div data-volatile style={wrap('var(--gl-red)')}>
+          <b style={{ color: 'var(--gl-ink)' }}>{TIMELOG_COPY.missingTitle(a.missing.range)}</b><br />
+          <span style={{ color: 'var(--gl-red)' }}>{TIMELOG_COPY.missingCount(a.missing.people.length)}</span>{' '}
           {a.missing.people.join(', ')}
-          <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6 }}>
+          <div style={{ fontSize: 11, color: 'var(--gl-sub)', marginTop: 6 }}>
             {TIMELOG_COPY.missingBody}{leaveBtn}{TIMELOG_COPY.missingBodyAfter}
             {a.missing.asOf && TIMELOG_COPY.missingAsOf(a.missing.asOf)}
             {a.missing.notAssessed.length > 0 && (
@@ -127,7 +127,7 @@ export default function TimelogAlert({ user, onManageLeave }: { user: CurrentUse
       {a.allClear && (
         // Nobody missing — no alarm, but partners still need a way in to record leave
         // BEFORE someone is wrongly flagged. One quiet line, not a banner.
-        <div style={{ fontSize: 11.5, color: 'var(--text3)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--gl-sub)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
           <span>{TIMELOG_COPY.allClear(a.allClear.range)}</span> {leaveBtn}
           {a.allClear.notAssessed.length > 0 && (
             <span style={{ opacity: .8 }}>· not assessed: {a.allClear.notAssessed.map((n) => n.name).join(', ')}</span>

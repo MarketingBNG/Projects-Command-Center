@@ -92,6 +92,339 @@
   --sc-sidebar-ring:#4F8EF7;
 }
 
+/* ── GLASS REVAMP TOKENS (--gl-*, Sep 2026) ───────────────────────────────────
+   Third vocabulary in this file, and prefixed for exactly the reason --sc- is:
+   the legacy layer owns --bg/--text/--accent as a byte-for-byte contract, and the
+   last time two vocabularies shared a name the whole UI turned grey. --gl- cannot
+   collide with either of the other two, now or when someone adds a token later.
+
+   THIS BLOCK IS UNLAYERED, DELIBERATELY. Custom properties obey the cascade like
+   any other declaration, so an unlayered :root beats a layered one whatever the
+   file order — which is what lets these tokens, and the body background below,
+   win against `html,body{background:var(--bg)}` inside @layer legacy without a
+   single legacy line being edited.
+
+   Values are lifted verbatim from New/BNG-Command-Center-Revamp-Spec.md §2-§4.
+   They are not re-derived and should not be "tidied": the pale accents, the
+   13-18% ambience band and the 16%/40% mixes on the rail slab were each tuned
+   against a rendered screen. See that file before changing a number here. */
+
+/* Two themes, and only two. `data-theme` is stamped on <html> by the inline
+   script in app/layout.tsx before first paint, then owned by
+   components/ThemeProvider.tsx. glassdark ALSO carries the `dark` class — the
+   @custom-variant above scopes shadcn's dark: utilities to `.dark *`, so without
+   it every shadcn component would resolve to its light branch inside a dark app. */
+:root[data-theme='glass']{
+  /* color-scheme is declared PER THEME here rather than edited in the legacy
+     layer, where it is hardcoded `dark` with a note about the date picker. That
+     note is still right — it is what makes <input type=date>'s popup legible —
+     it just has to follow the theme now, or the light theme draws a dark calendar
+     and dark scrollbars on a near-white page. Unlayered, so this wins. */
+  color-scheme:light;
+
+  --gl-acc:#F6D465;              /* replaced at runtime by ThemeProvider */
+  --gl-card:rgba(255,255,255,.55);
+  --gl-soft:rgba(124,92,224,.08);
+  --gl-ink:#3A3654;
+  --gl-sub:#756F92;
+  /* --gl-mut IS NOT A TEXT COLOUR IN THIS THEME. Measured against the light card
+     (#FCF9FF under reduce-transparency, and lighter still over the gradient) it comes
+     out at about 2.3:1 — well under the 4.5:1 WCAG AA wants, at the 12px sizes this
+     app uses it. And there is no fixing it by nudging the value: --gl-sub is already
+     4.9:1, so any tone meaningfully lighter than --gl-sub fails, which means the light
+     theme simply has no room for a third text level above it.
+
+     So this is the DECORATIVE tone here — knobs, dots, hairlines, an inactive glyph —
+     exactly the role --text4 holds in the legacy layer below, and for the same reason.
+     Anything a person READS takes --gl-sub or brighter. In glassdark the same value is
+     6.4:1 on the dark card and would be fine as text; it is kept off text in both so
+     that one component cannot be legible in one theme and not the other.
+
+     Spec §2 lists this token without that restriction. §7 makes the contrast contract
+     non-negotiable, and where the two collide §7 wins — its own words. */
+  --gl-mut:#A8A3BF;
+  /* Text sitting directly on the gradient, not on a card. This token exists
+     because --gl-sub was measured there and failed; anything on the canvas
+     (the sync label, the date subline) uses this one. */
+  --gl-on-canvas:#514B70;
+  --gl-line:rgba(255,255,255,.75);
+  --gl-line2:rgba(124,92,224,.28);
+  --gl-acc-soft:color-mix(in oklab, var(--gl-acc) 33%, transparent);
+  --gl-pill-bg:var(--gl-acc);
+  /* Every accent swatch is pale by design, so accented surfaces carry DARK ink,
+     not white. A fixed value, not a computed contrast pick. */
+  --gl-pill-fg:#1D1B16;
+  --gl-nav-bg:rgba(255,255,255,.5);
+  --gl-shadow:0 8px 32px rgba(101,78,190,.16);
+  --gl-link:#7C5CE0;
+  /* NOT IN THE SPEC — the pressed/hover state of an accented button. The legacy palette
+     had --accent2 for this and 6 call sites used it; without an equivalent they would all
+     have flattened onto --gl-acc and every primary button would have lost its hover.
+     A mix rather than a literal, so it follows a runtime accent change like everything
+     else that reads --gl-acc. */
+  --gl-acc-press:color-mix(in oklab, var(--gl-acc) 82%, #1D1B16);
+  --gl-blur:18px;
+  /* Focus ring. FIXED colour, never currentColor: on a translucent surface
+     currentColor can land at near-zero contrast against the ring's own backdrop,
+     which is the regression spec §7 calls out by name. */
+  --gl-focus:#4C2FA8;
+
+  --gl-red:#E36587; --gl-amber:#DFA63E; --gl-green:#5FBF87;
+  --gl-purple:#9D7BEA; --gl-blue:#6D93E8; --gl-cyan:#57BFD4; --gl-orange:#E8935A;
+
+  /* THE CANVAS. Four stacked radials over a linear base. Light is fixed; dark
+     (below) mixes the live accent in. */
+  --gl-canvas:
+    radial-gradient(900px 500px at 15% 0%,    #E3D5F9 0%, transparent 55%),
+    radial-gradient(800px 480px at 85% 8%,    #FAD8E2 0%, transparent 55%),
+    radial-gradient(1000px 620px at 50% 105%, #D6E4FA 0%, transparent 60%),
+    linear-gradient(160deg, #F4EFFB, #FBF0F3 50%, #EFF3FC);
+}
+
+:root[data-theme='glassdark']{
+  color-scheme:dark;
+
+  --gl-acc:#F6D465;
+  --gl-card:rgba(255,255,255,.07);
+  --gl-soft:rgba(255,255,255,.06);
+  --gl-ink:#EDEAF7;
+  --gl-sub:#B7B0D0;
+  --gl-mut:#A9A2C4;
+  --gl-on-canvas:#D8D2EA;
+  --gl-line:rgba(255,255,255,.14);
+  --gl-line2:rgba(255,255,255,.22);
+  --gl-acc-soft:color-mix(in oklab, var(--gl-acc) 20%, transparent);
+  --gl-pill-bg:var(--gl-acc);
+  --gl-pill-fg:#1D1B16;
+  --gl-nav-bg:rgba(255,255,255,.08);
+  --gl-shadow:0 12px 40px rgba(0,0,0,.42);
+  --gl-link:color-mix(in oklab, var(--gl-acc) 45%, #B79BF5);
+  --gl-acc-press:color-mix(in oklab, var(--gl-acc) 82%, #1D1B16);
+  --gl-blur:18px;
+  --gl-focus:#FFE9A3;
+
+  --gl-red:#F0839B; --gl-amber:#EFC062; --gl-green:#7FD6A3;
+  --gl-purple:#B79BF5; --gl-blue:#8AACF3; --gl-cyan:#72D2E2; --gl-orange:#F0A878;
+
+  /* color-mix() referencing var(--gl-acc) RESOLVES LIVE, which is the whole
+     reason the accent is a variable and not a JS-built gradient string: setting
+     --gl-acc on <html> repaints all four stops with no gradient rebuild. */
+  --gl-canvas:
+    radial-gradient(900px 520px at 12% -5%,   color-mix(in oklab, var(--gl-acc) 42%, #3B2E6E) 0%, transparent 58%),
+    radial-gradient(820px 480px at 88% 6%,    color-mix(in oklab, var(--gl-acc) 22%, #5A2C56) 0%, transparent 55%),
+    radial-gradient(1000px 640px at 52% 106%, color-mix(in oklab, var(--gl-acc) 18%, #1F3A63) 0%, transparent 60%),
+    linear-gradient(160deg, #14121F, #191527 50%, #121724);
+}
+
+/* ── REDUCE TRANSPARENCY ──────────────────────────────────────────────────────
+   Blur alone is not the accessibility win — a de-blurred but still translucent
+   card puts whatever is behind it into the text's contrast ratio. So this kills
+   the blur AND makes four surfaces opaque AND flattens the gradient.
+
+   Every glass surface applies `backdrop-filter: blur(var(--gl-blur))`, which at
+   0px is a no-op. That is why no component needs a conditional class for this. */
+:root[data-solid='true']{ --gl-blur:0px }
+:root[data-solid='true'][data-theme='glass']{
+  --gl-card:#FCF9FF;
+  --gl-nav-bg:#FFFFFF;
+  --gl-soft:#F1ECFA;
+  --gl-line:rgba(60,50,90,.14);
+  --gl-canvas:#EFEAF7;
+}
+:root[data-solid='true'][data-theme='glassdark']{
+  --gl-card:#221E32;
+  --gl-nav-bg:#272238;
+  --gl-soft:#2C2740;
+  --gl-line:rgba(255,255,255,.16);
+  --gl-canvas:#15121F;
+}
+
+/* ── THE PAGE GROUND ──────────────────────────────────────────────────────────
+   Unlayered, so it beats @layer legacy's html,body{background:var(--bg)} without
+   that rule being touched. background-attachment:fixed keeps the radials anchored
+   to the viewport rather than to a scrolling document — #content is the scroller
+   in the shell, but modals and the login screen scroll the body. */
+html[data-theme] body{
+  background:var(--gl-canvas);
+  background-attachment:fixed;
+  color:var(--gl-ink);
+}
+
+/* ── AMBIENCE ─────────────────────────────────────────────────────────────────
+   An optional tint veil OVER the canvas. Low opacity, no motion. --gl-amb-tint
+   and --gl-amb-pct are set on <html> by ThemeProvider; the mode tables live in
+   lib/ambience.ts, not here, because `time` has to be recomputed on the hour and
+   `work` is a function of the task list.
+
+   Opacities are capped at 13-18% in that file deliberately: past ~18% the veil
+   starts eating the contrast of text sitting directly on the canvas, which is
+   the one place --gl-on-canvas cannot compensate for.
+
+   Higher specificity than the rule above, so it wins without !important.
+
+   THE FALLBACKS ARE LOAD-BEARING. The pre-paint script in app/layout.tsx restores the
+   ambience MODE but cannot resolve a veil — `time` would mean duplicating the hour table
+   and `work` needs a task list that does not exist yet — so for the first frame these two
+   properties are unset. An unset custom property inside color-mix() is invalid at
+   computed-value time, which throws the whole `background` away and paints the page
+   transparent. The fallbacks are the Calm values, so that frame renders a real screen and
+   ThemeProvider replaces it a tick later. */
+html[data-ambience]:not([data-ambience='off']) body{
+  --gl-veil:color-mix(in oklab, var(--gl-amb-tint,#8AB6E8) var(--gl-amb-pct,13%), transparent);
+  background:linear-gradient(var(--gl-veil),var(--gl-veil)),var(--gl-canvas);
+  background-attachment:fixed;
+}
+
+/* ── THE PROGRESS SLIDER ──────────────────────────────────────────────────────
+   accent-color alone is not enough here, and the reason is specific to a pale accent.
+   Chrome tints only the FILLED part of a range from accent-color and then picks the
+   remaining track itself, contrasting against that accent — so a pale yellow accent
+   makes it choose a near-black track. On the light theme that is a black bar across the
+   detail panel, and at 0% progress (the common case on this portal) the bar is ALL
+   track, so the control reads as broken rather than as empty.
+
+   Both halves are therefore drawn explicitly. -moz- and -webkit- are separate rules on
+   purpose: a browser that does not recognise one selector drops the whole rule it is
+   in, so combining them would lose both. */
+html[data-theme] input[type='range']{
+  appearance:none;
+  -webkit-appearance:none;
+  height:6px;
+  border-radius:999px;
+  background:var(--gl-line2);
+}
+html[data-theme] input[type='range']::-webkit-slider-thumb{
+  -webkit-appearance:none;
+  width:16px;height:16px;border-radius:50%;
+  background:var(--gl-acc);
+  border:2px solid var(--gl-pill-fg);
+  cursor:pointer;
+}
+html[data-theme] input[type='range']::-moz-range-thumb{
+  width:16px;height:16px;border-radius:50%;
+  background:var(--gl-acc);
+  border:2px solid var(--gl-pill-fg);
+  cursor:pointer;
+}
+html[data-theme] input[type='range']:disabled{ opacity:.55; }
+html[data-theme] input[type='range']:disabled::-webkit-slider-thumb{ cursor:default }
+
+/* ── THE LAST TWO LEGACY SURFACES ─────────────────────────────────────────────
+   The scrollbar thumb and <kbd>. Both are element/pseudo-element rules in @layer
+   legacy painting --border2 and --bg3, so both stayed dark on a light page: a charcoal
+   scrollbar down the side of every scroller, and the shortcuts cheat-sheet rendering
+   dark keycaps with --text ink that the light theme has no equivalent for.
+
+   Overridden, not edited, for the same reason as the board above. */
+html[data-theme] ::-webkit-scrollbar-thumb{ background:var(--gl-line2) }
+html[data-theme] kbd{
+  background:var(--gl-soft);
+  border-color:var(--gl-line2);
+  color:var(--gl-ink);
+}
+
+/* ── THE SWIMLANE BOARD ───────────────────────────────────────────────────────
+   components/views/Board.tsx paints its own utilities, but the board's CHROME — the
+   scroll container, the sticky header row, the sticky person column, the row rules and
+   the right-edge scroll cue — lives in @layer legacy, because that is where the
+   containment and sticky contract lives and those two cannot be separated.
+
+   Those rules hardcode --bg2, --bg3, --border and a literal rgba(15,17,23,.85), so
+   after the revamp the whole grid rendered as a dark slab in the middle of a light page
+   with --gl-sub text on it, all but unreadable.
+
+   THE LEGACY BLOCK IS NOT EDITED. Only the four COLOURS are re-declared here, from the
+   unlayered block, which outranks it. Every structural declaration down there — position,
+   sticky, z-index, content-visibility, contain-intrinsic-size, the grid template — is
+   untouched and still the single source of that behaviour. If a future change needs to
+   alter the board's LAYOUT, it belongs in the legacy rule, not here.
+
+   The sticky cells need an OPAQUE-ENOUGH ground or the rows scrolling underneath show
+   through them, so they take --gl-nav-bg (which is opaque under reduce-transparency) plus
+   the blur, rather than --gl-card. */
+html[data-theme] .bd-scroll{
+  /* 22px, the card radius from the prototype, not the legacy --radius2 (12px). The board
+     is the largest surface in the app and reads as a different family of object at the
+     smaller radius. */
+  border-radius:22px;
+  border-color:var(--gl-line);
+  background:var(--gl-card);
+  scrollbar-color:var(--gl-line2) transparent;
+  box-shadow:var(--gl-shadow);
+}
+html[data-theme] .bd-scroll::-webkit-scrollbar-thumb{ background:var(--gl-line2) }
+html[data-theme] .bd-row{ border-top-color:var(--gl-line2) }
+html[data-theme] .bd-row > :first-child,
+html[data-theme] .bd-row.bd-head > :first-child,
+html[data-theme] .bd-row.bd-head{
+  background:var(--gl-nav-bg);
+  backdrop-filter:blur(var(--gl-blur));
+  -webkit-backdrop-filter:blur(var(--gl-blur));
+}
+/* The scroll cue faded to a literal near-black. It has to fade to the CARD it sits on,
+   or in the light theme it is a black bar over live chip text — the exact "reads as a
+   rendering bug" failure the legacy comment says the cue exists to prevent. */
+html[data-theme] .bd-edge-on::after{
+  border-radius:0 22px 22px 0;
+  background:linear-gradient(to right,transparent,var(--gl-card));
+}
+html[data-solid='true'] .bd-edge-on::after{
+  background:linear-gradient(to right,transparent,var(--gl-card));
+}
+
+/* ── THE "NOTHING ON TODAY" RAIL ──────────────────────────────────────────────
+   components/TeamRail.tsx, called out by name in spec §6. It is here rather than in
+   the component because it needs a per-theme literal for the mix base, and a
+   component cannot ask which theme it is in without reading the DOM.
+
+   --gl-card is deliberately NOT the base in the translucent themes: mixing an accent
+   into a 55%-alpha colour yields a 55%-alpha mix, and the tint vanishes into the
+   canvas behind it. Under reduce-transparency the card IS opaque, so there it is
+   exactly the right base and the rule below says so. */
+:root[data-theme='glass'] .gl-rail{
+  background:color-mix(in oklab, var(--gl-acc) 16%, #FFFFFF);
+  border-color:color-mix(in oklab, var(--gl-acc) 40%, transparent);
+}
+:root[data-theme='glassdark'] .gl-rail{
+  background:color-mix(in oklab, var(--gl-acc) 16%, #221E32);
+  border-color:color-mix(in oklab, var(--gl-acc) 40%, transparent);
+}
+:root[data-solid='true'] .gl-rail{
+  background:color-mix(in oklab, var(--gl-acc) 16%, var(--gl-card));
+}
+
+/* ── THE GLASS SURFACE ────────────────────────────────────────────────────────
+   One definition of the blur, applied by class, because attaching backdrop-filter by
+   hand across ~30 converted components would guarantee misses. The class travels with
+   the token that identifies a surface — anything painting --gl-card or --gl-nav-bg
+   carries it.
+
+   UNCONDITIONAL, and that is the design: --gl-blur is 0px under
+   [data-solid='true'], so reduce-transparency mode turns this into a no-op rather than
+   needing every component to branch on a prop.
+
+   -webkit- is not legacy cruft. Safari still ships backdrop-filter unprefixed only from
+   18, and this is the property the entire look rests on. */
+.gl-blur{
+  backdrop-filter:blur(var(--gl-blur));
+  -webkit-backdrop-filter:blur(var(--gl-blur));
+}
+
+/* ── FOCUS ────────────────────────────────────────────────────────────────────
+   Overrides the legacy layer's rings, which paint var(--accent) — the legacy blue
+   — and are close to invisible against a pale glass surface. Unlayered so it wins;
+   the legacy rules stay where they are, unedited, for anything still on the old
+   palette. :focus-visible, not :focus, for the same reason the legacy rule chose
+   it: the ring is for keyboard and AT focus and stays out of a mouse click's way. */
+html[data-theme] :is(button,[tabindex],a,summary):focus-visible{
+  outline:2px solid var(--gl-focus);
+  outline-offset:2px;
+}
+html[data-theme] :is(input,select,textarea):focus-visible{
+  outline:none;
+  box-shadow:0 0 0 2px var(--gl-focus);
+}
+
 @theme inline{
   --color-background:var(--sc-background);
   --color-foreground:var(--sc-foreground);

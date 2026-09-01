@@ -52,25 +52,25 @@ export default function BulkBar({
           // Sticky to the bottom of the scroller rather than fixed to the viewport: the
           // detail panel is a flex sibling, and a viewport-fixed bar would sit under it.
           className="sticky bottom-3 z-10 mb-1 flex flex-wrap items-center gap-2
-            rounded-[var(--radius2)] border border-[rgba(79,142,247,.35)]
-            bg-[var(--bg3)] px-3 py-2 shadow-lg"
+            rounded-[var(--radius2)] border border-[color-mix(in_oklab,var(--gl-link)_35%,transparent)]
+            bg-[var(--gl-soft)] px-3 py-2 shadow-lg"
         >
-          <span className="text-[12px] font-semibold text-[var(--text)]">
+          <span className="text-[12px] font-semibold text-[var(--gl-ink)]">
             {busy ? `Writing ${busy.done} of ${busy.total}…` : `${count} selected`}
           </span>
 
           {!busy && (
             <>
-              <span className="text-[11px] text-[var(--text3)]">Set due date</span>
+              <span className="text-[11px] text-[var(--gl-sub)]">Set due date</span>
               {PRESETS.map((p) => (
                 <button
                   key={p.label}
                   type="button"
                   onClick={() => onSetDue(isoInDays(p.days))}
                   className="cursor-pointer appearance-none rounded-[var(--radius)]
-                    border border-[var(--border)] bg-[var(--bg2)] px-2.5 py-1
-                    text-[12px] font-semibold text-[var(--text2)] transition-colors
-                    hover:bg-[var(--bg4)] hover:text-[var(--text)]"
+                    border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur px-2.5 py-1
+                    text-[12px] font-semibold text-[var(--gl-sub)] transition-colors
+                    hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]"
                 >
                   {p.label}
                 </button>
@@ -81,17 +81,17 @@ export default function BulkBar({
                 type="date"
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
-                className="rounded-[var(--radius)] border border-[var(--border)]
-                  bg-[var(--bg2)] px-2 py-1 text-[12px] text-[var(--text)]"
+                className="rounded-[var(--radius)] border border-[var(--gl-line)]
+                  bg-[var(--gl-card)] gl-blur px-2 py-1 text-[12px] text-[var(--gl-ink)]"
               />
               <button
                 type="button"
                 disabled={!custom}
                 onClick={() => custom && onSetDue(custom)}
                 className="cursor-pointer appearance-none rounded-[var(--radius)]
-                  border border-[rgba(79,142,247,.35)] bg-[rgba(79,142,247,.15)]
-                  px-2.5 py-1 text-[12px] font-semibold text-[var(--accent)]
-                  transition-colors hover:bg-[rgba(79,142,247,.25)]
+                  border border-[color-mix(in_oklab,var(--gl-link)_35%,transparent)] bg-[color-mix(in_oklab,var(--gl-link)_15%,transparent)]
+                  px-2.5 py-1 text-[12px] font-semibold text-[var(--gl-link)]
+                  transition-colors hover:bg-[color-mix(in_oklab,var(--gl-link)_25%,transparent)]
                   disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Set {count}
@@ -105,8 +105,8 @@ export default function BulkBar({
             onClick={onClear}
             aria-label="Clear selection"
             className="grid size-6 cursor-pointer appearance-none place-items-center
-              rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--text3)]
-              transition-colors hover:bg-[var(--bg4)] hover:text-[var(--text)]"
+              rounded-[var(--radius)] border-0 bg-transparent p-0 text-[var(--gl-sub)]
+              transition-colors hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]"
           >
             <X size={14} />
           </button>

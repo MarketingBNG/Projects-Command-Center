@@ -9,6 +9,12 @@
 //   node tools/visual/shoot.mjs before
 //   node tools/visual/shoot.mjs after --diff
 //
+// SHOOT_AS picks the identity (partner | manager | member | a roster email) and
+// SHOOT_THEME the display mode (glass | dark | solid | darksolid | ambience). Both
+// matter: the three roles render different components, and the revamp ships four
+// display combinations. A run covers ONE of each, so a full pass is several runs into
+// separately named directories.
+//
 // READ-ONLY BY CONSTRUCTION. .env.local points at live Zoho, Upstash and Postgres,
 // so this only navigates, waits and captures. Navigation is keyboard-only ('[' and
 // ']' walk the sidebar), which means it cannot land on a control that writes. The two
@@ -55,6 +61,29 @@ const IDENTITIES = {
 };
 const WHO = IDENTITIES[process.env.SHOOT_AS || 'partner'] || IDENTITIES.partner;
 
+// SHOOT_THEME picks one of the four display combinations the glass revamp introduced.
+// Without this the harness could only ever see one of them — and "verified" would mean
+// the light, translucent, ambience-off screen, while three others shipped unlooked-at.
+// That is the same gap the harness itself was built to close, one level up.
+//
+// Written straight into localStorage before the first paint, which is where
+// lib/prefs.ts reads them from and what the inline script in app/layout.tsx stamps onto
+// <html>. Nothing in the app is special-cased for the harness.
+//
+// AMBIENCE IS OFF IN EVERY PRESET EXCEPT `ambience`, deliberately: the `time` veil is a
+// function of the clock hour, so leaving it on would tint the whole canvas differently
+// depending on when the run happened and report every screen as moved. The one preset
+// that does enable it exists to prove the veil renders, and its shots are expected to
+// differ between morning and evening runs — do not diff them against yesterday's.
+const THEMES = {
+  glass:      { 'gl.theme': 'glass',     'gl.solid': false, 'gl.ambience': 'off' },
+  dark:       { 'gl.theme': 'glassdark', 'gl.solid': false, 'gl.ambience': 'off' },
+  solid:      { 'gl.theme': 'glass',     'gl.solid': true,  'gl.ambience': 'off' },
+  darksolid:  { 'gl.theme': 'glassdark', 'gl.solid': true,  'gl.ambience': 'off' },
+  ambience:   { 'gl.theme': 'glass',     'gl.solid': false, 'gl.ambience': 'time' },
+};
+const THEME = THEMES[process.env.SHOOT_THEME || 'glass'] || THEMES.glass;
+
 const VIEWPORTS = [
   { tag: 'desktop', width: 1440, height: 900 },
   { tag: 'narrow', width: 1024, height: 800 },
@@ -92,6 +121,15 @@ async function main() {
     reducedMotion: 'reduce',      // no half-finished transitions in a capture
   });
   await ctx.addCookies([await sessionCookie(WHO, ORIGIN)]);
+  // The SAME key the app uses (cc_settings, lib/client-cache.ts). addInitScript runs
+  // before any page script, so the pre-paint stamp in app/layout.tsx reads it on the
+  // very first load and there is no flash of the default theme in the capture.
+  await ctx.addInitScript((prefs) => {
+    try {
+      const cfg = JSON.parse(localStorage.getItem('cc_settings') || '{}');
+      localStorage.setItem('cc_settings', JSON.stringify({ ...cfg, ...prefs }));
+    } catch { /* private window: the defaults are a correct screen */ }
+  }, THEME);
   await installFixture(ctx, process.argv.includes('--record'));
   const page = await ctx.newPage();
 
@@ -194,6 +232,9 @@ async function main() {
     const anon = await browser.newContext({
       viewport: VIEWPORTS[0], locale: 'en-IN', timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce',
     });
+    await anon.addInitScript((prefs) => {
+      try { localStorage.setItem('cc_settings', JSON.stringify(prefs)); } catch { /* see above */ }
+    }, THEME);
     const p2 = await anon.newPage();
     await p2.goto(ORIGIN, { waitUntil: WAIT_UNTIL });
     // Wait for the login box itself, not just the page: the app renders an

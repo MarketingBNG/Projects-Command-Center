@@ -17,9 +17,9 @@ import { ActionButton } from '@/components/ui/action';
 
 export function IndexBuilding({ progress }: { progress: SweepProgress }) {
   return (
-    <div className="px-5 py-[50px] text-center text-[var(--text3)]" style={{ paddingTop: 70 }}>
+    <div className="px-5 py-[50px] text-center text-[var(--gl-sub)]" style={{ paddingTop: 70 }}>
       <div className="mb-2.5 text-[42px]">🗂️</div>
-      <div className="mb-1.5 text-[15px] font-semibold text-[var(--text2)]">
+      <div className="mb-1.5 text-[15px] font-semibold text-[var(--gl-sub)]">
         {progress.waiting ? 'Another session is building the index' : 'Building the task index'}
       </div>
       <div style={{ maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}>
@@ -35,9 +35,9 @@ export function IndexBuilding({ progress }: { progress: SweepProgress }) {
       </div>
 
       {progress.found > 0 && (
-        <div style={{ marginTop: 18, fontFamily: 'var(--mono)', fontSize: 13, color: 'var(--accent)' }}>
+        <div style={{ marginTop: 18, fontFamily: 'var(--mono)', fontSize: 13, color: 'var(--gl-acc)' }}>
           {progress.found.toLocaleString()} tasks found
-          {progress.chunk > 0 && <span style={{ color: 'var(--text3)' }}> · pass {progress.chunk}</span>}
+          {progress.chunk > 0 && <span style={{ color: 'var(--gl-sub)' }}> · pass {progress.chunk}</span>}
         </div>
       )}
 
@@ -50,18 +50,18 @@ export function IndexBuilding({ progress }: { progress: SweepProgress }) {
 
 export function IndexFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
-    <div className="px-5 pb-[50px] pt-[70px] text-center text-[var(--text3)]">
+    <div className="px-5 pb-[50px] pt-[70px] text-center text-[var(--gl-sub)]">
       <div className="mb-2.5 text-[42px]">⚠️</div>
-      <div className="mb-1.5 text-[15px] font-semibold text-[var(--text2)]">
+      <div className="mb-1.5 text-[15px] font-semibold text-[var(--gl-sub)]">
         The task index could not be built
       </div>
       <div style={{ maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}>
         {error}
       </div>
-      <div style={{ maxWidth: 520, margin: '14px auto 0', lineHeight: 1.7, fontSize: 12, color: 'var(--text3)' }}>
+      <div style={{ maxWidth: 520, margin: '14px auto 0', lineHeight: 1.7, fontSize: 12, color: 'var(--gl-sub)' }}>
         Nothing is shown rather than a partial list — a short list here would look like
         a quiet week rather than a failed read. If retrying does not help,
-        open <a href="/api/health" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>/api/health</a>;
+        open <a href="/api/health" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gl-acc)' }}>/api/health</a>;
         its <code style={{ fontFamily: 'var(--mono)' }}>verdict</code> says what to do next.
       </div>
       <ActionButton look="primary" className="mt-[18px]" onClick={onRetry}>Try again</ActionButton>

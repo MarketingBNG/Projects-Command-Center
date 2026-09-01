@@ -12,8 +12,9 @@ import {
   MemberCard, MemberCardHeader, MemberCardBody, TeamGrid,
 } from '@/components/ui/member-card';
 import {
-  SectionHeader, Empty, StatusChip, DueDate, TaskLine, TaskLineMeta,
+  Empty, StatusChip, DueDate, TaskLine, TaskLineMeta,
 } from '@/components/ui/layout';
+import { PageHead } from '@/components/ui/glass';
 import { activeNowTasks, daysSinceTouch, evidenceChips, isOpenTask, stalledTasks } from '@/lib/tasks';
 import { matchMemberByName, taskOwnerMembers } from '@/lib/roles';
 import type { Task } from '@/lib/types';
@@ -52,7 +53,8 @@ export default function ActivityView({
       : 'Every open task has been touched in the last 14 days.';
     return (
       <div>
-        <SectionHeader title={title} count={0} />
+        <PageHead title={title} count="nothing in view" />
+        <div className="mb-5" />
         {kind === 'stalled' && <QuietBuckets buckets={buckets} days={days} onPick={setDays} />}
         <Empty
           icon={kind === 'active' ? '🌙' : '✅'}
@@ -83,14 +85,15 @@ export default function ActivityView({
 
   return (
     <div>
-      <SectionHeader title={title} count={sorted.length} />
+      <PageHead title={title} count={`${sorted.length} in view`} />
+      <div className="mb-5" />
       {kind === 'stalled' && <QuietBuckets buckets={buckets} days={days} onPick={setDays} />}
 
       {/* Only the 3px left edge varies by kind, so it is a conditional utility rather
           than the inline style object this used to build. */}
-      <div className={`mb-[14px] rounded-md border border-[var(--border)] border-l-[3px]
-        bg-[var(--bg2)] px-[14px] py-2.5 text-[12px] leading-[1.5] text-[var(--text2)] ${
-        kind === 'active' ? 'border-l-[var(--green)]' : 'border-l-[var(--red)]'}`}>
+      <div className={`mb-[14px] rounded-md border border-[var(--gl-line)] border-l-[3px]
+        bg-[var(--gl-card)] gl-blur px-[14px] py-2.5 text-[12px] leading-[1.5] text-[var(--gl-sub)] ${
+        kind === 'active' ? 'border-l-[var(--gl-green)]' : 'border-l-[var(--gl-red)]'}`}>
         {kind === 'active'
           ? `Work with evidence of activity — In Progress, touched in the last 3 days, or with time logged. Independent of due dates, because ${undatedPct}% of open tasks here have none.`
           : `Open tasks nobody has touched in over ${days} days, oldest first. These are the engagements that go quiet without anyone noticing.`}
@@ -110,7 +113,7 @@ export default function ActivityView({
                 name={name}
                 role={matchMemberByName(name)?.team || ''}
                 count={ts.length}
-                countColor={kind === 'active' ? 'var(--green)' : 'var(--red)'}
+                countColor={kind === 'active' ? 'var(--gl-green)' : 'var(--gl-red)'}
                 sub={kind === 'active' ? 'active' : 'quiet'}
               />
               <MemberCardBody>
@@ -123,11 +126,11 @@ export default function ActivityView({
                           chips) that no other caller has, so it stays local rather than
                           bending the shared primitive to one view's shape. */}
                       <div className="flex min-w-0 flex-1 flex-col gap-px">
-                        <div className="truncate text-[12px] font-medium text-[var(--text)]" title={t.name}>
+                        <div className="truncate text-[12px] font-medium text-[var(--gl-ink)]" title={t.name}>
                           {t.name}
                         </div>
                         {proj && (
-                          <div className="truncate text-[10px] tracking-[0.1px] text-[var(--text3)]">
+                          <div className="truncate text-[10px] tracking-[0.1px] text-[var(--gl-sub)]">
                             {proj}{service ? ` · ${service}` : ''}
                           </div>
                         )}
@@ -148,7 +151,7 @@ export default function ActivityView({
                       </div>
                       <TaskLineMeta>
                         {kind === 'stalled' && (
-                          <span className="text-[10px] font-semibold text-[var(--red)]">
+                          <span className="text-[10px] font-semibold text-[var(--gl-red)]">
                             {daysSinceTouch(t, now)}d quiet
                           </span>
                         )}
@@ -181,7 +184,7 @@ function QuietBuckets({ buckets, days, onPick }: {
 }) {
   return (
     <div className="mb-[14px] flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-[11px] text-[var(--text3)]">Untouched for</span>
+      <span className="mr-1 text-[11px] text-[var(--gl-sub)]">Untouched for</span>
       {buckets.map((b) => (
         <button
           key={b.d}
@@ -191,11 +194,11 @@ function QuietBuckets({ buckets, days, onPick }: {
             rounded-[var(--radius)] border px-2.5 py-1 text-[12px] font-semibold
             transition-colors ${
             b.d === days
-              ? 'border-[rgba(239,68,68,.35)] bg-[rgba(239,68,68,.12)] text-[var(--red)]'
-              : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)] hover:bg-[var(--bg3)] hover:text-[var(--text)]'}`}
+              ? 'border-[color-mix(in_oklab,var(--gl-red)_35%,transparent)] bg-[color-mix(in_oklab,var(--gl-red)_12%,transparent)] text-[var(--gl-red)]'
+              : 'border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur text-[var(--gl-sub)] hover:bg-[var(--gl-soft)] hover:text-[var(--gl-ink)]'}`}
         >
           {b.d}d+
-          <span className={b.d === days ? '' : 'text-[var(--text3)]'}>{b.n}</span>
+          <span className={b.d === days ? '' : 'text-[var(--gl-sub)]'}>{b.n}</span>
         </button>
       ))}
     </div>
