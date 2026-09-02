@@ -18,7 +18,7 @@
 import { useMemo } from 'react';
 import { Bell, ChevronDown, RefreshCw } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import { MOVE, when } from '@/lib/motion';
+import { FADE, when } from '@/lib/motion';
 import Clock from './Clock';
 import ProfileMenu from './ProfileMenu';
 import { Menu, MenuContent, MenuCount, MenuItem, MenuTrigger } from '@/components/ui/menu';
@@ -65,7 +65,11 @@ function NavPill({ still }: { still: boolean | null }) {
       layoutId="nav-pill"
       aria-hidden
       className="absolute inset-0 rounded-full bg-[var(--gl-pill-bg)]"
-      transition={when(still, MOVE)}
+      // FADE, not MOVE: the pill travels the width of the nav, and 260ms of it is long
+      // enough that the label it passes over sits in its resting grey against the
+      // highlight and reads as muddy. Shorter is the whole fix — nothing about the
+      // movement changes, there is just less time to look at the awkward frame.
+      transition={when(still, FADE)}
     />
   );
 }

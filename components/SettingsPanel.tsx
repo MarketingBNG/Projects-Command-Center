@@ -64,10 +64,17 @@ export default function SettingsPanel({
     // drawer. Raising it here would put the drawer over every modal.
     // The slide is a transform toggle, not a mount — closing unmounts nothing, so the
     // 250ms transition still plays on the way out.
+    //
+    // --gl-pop, NOT --gl-card. This drawer floats OVER the views, and --gl-card is 55%
+    // white in the light theme — the right value for a card, which has nothing behind it
+    // but the canvas, and the wrong one for anything with the page under it: the team
+    // list and the Today panel read straight through the settings labels. Blur softens
+    // what shows through; it does not stop it being there. Same defect and same fix as
+    // the menus and dialogs in ed9f798 — this drawer was the one surface it missed.
     <div
       id="settings-panel"
       className={`fixed inset-y-0 right-0 z-[100] flex w-[360px] flex-col
-        border-l border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur shadow-[var(--gl-shadow)]
+        border-l border-[var(--gl-line)] bg-[var(--gl-pop)] gl-blur shadow-[var(--gl-shadow)]
         transition-transform duration-[250ms] ${open ? 'translate-x-0' : 'translate-x-full'}`}
     >
       <div className="flex items-center gap-2.5 border-b border-[var(--gl-line)] px-5 py-4">

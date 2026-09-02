@@ -12,6 +12,7 @@
 // task in a batch of twenty is a fence nobody reads by the fourth one.
 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useTimer } from './useTimer';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { MOVE, when } from '@/lib/motion';
@@ -39,6 +40,12 @@ export default function BulkBar({
   onClear: () => void;
 }) {
   const still = useReducedMotion();
+  // The timer pill is fixed 18px off the bottom edge and this bar is sticky 12px off it,
+  // so with both on screen the pill lands on top of the bar — over the date field and
+  // the Set button, which is a write nobody can reach. The bar reads the timer directly
+  // rather than being told about it by a prop: nothing between here and AppShell has any
+  // business knowing, and useTimer is already a shared context.
+  const { running } = useTimer();
   const [custom, setCustom] = useState('');
 
   return (
@@ -51,9 +58,15 @@ export default function BulkBar({
           transition={when(still, MOVE)}
           // Sticky to the bottom of the scroller rather than fixed to the viewport: the
           // detail panel is a flex sibling, and a viewport-fixed bar would sit under it.
-          className="sticky bottom-3 z-10 mb-1 flex flex-wrap items-center gap-2
+          // --gl-pop, not --gl-soft. --gl-soft is an 8% tint — a fine hover wash on a
+          // row and no kind of surface: task rows scrolled under this bar and were
+          // readable through its own labels and buttons.
+          // The dodge is on `bottom`, not a margin: `bottom` is what positions a sticky
+          // element against the scrollport, and a margin-bottom on one leaves its
+          // resting offset exactly where it was.
+          className={`sticky z-10 mb-1 flex flex-wrap items-center gap-2
             rounded-[var(--radius2)] border border-[color-mix(in_oklab,var(--gl-link)_35%,transparent)]
-            bg-[var(--gl-soft)] px-3 py-2 shadow-lg"
+            bg-[var(--gl-pop)] gl-blur px-3 py-2 shadow-lg ${running ? 'bottom-[74px]' : 'bottom-3'}`}
         >
           <span className="text-[12px] font-semibold text-[var(--gl-ink)]">
             {busy ? `Writing ${busy.done} of ${busy.total}…` : `${count} selected`}

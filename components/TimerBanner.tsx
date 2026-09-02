@@ -36,7 +36,11 @@ export default function TimerBanner() {
           exit={still ? { opacity: 0 } : { opacity: 0, y: 8 }}
           transition={when(still, MOVE)}
           className="fixed bottom-[18px] left-1/2 z-[9999] flex max-w-[90vw] -translate-x-1/2
-            items-center gap-2.5 rounded-full border border-[var(--gl-line)] bg-[var(--gl-card)] gl-blur
+            // --gl-pop, NOT --gl-card. This pill is FIXED over whatever is on screen,
+            // and --gl-card is 7% white in the dark theme — the task list read straight
+            // through the elapsed clock and the Stop button, which on the one control
+            // whose job is to be noticed is the worst place for it.
+            items-center gap-2.5 rounded-full border border-[var(--gl-line)] bg-[var(--gl-pop)] gl-blur
             py-2 pl-4 pr-2 text-[13px] shadow-[0_8px_28px_rgba(0,0,0,.35)]"
           role="status"
           aria-live="off"
