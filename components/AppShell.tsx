@@ -825,6 +825,7 @@ export default function AppShell({ user }: { user: CurrentUser }) {
                   onOpen={(id) => dispatch({ type: 'selectTask', id })}
                   onManageLeave={() => setLeaveModal(true)}
                   onQuickAdd={canWrite(user.role) ? () => openTaskModal(null) : undefined}
+                  onAddTask={canWrite(user.role) ? () => openTaskModal(null) : undefined}
                   onReschedule={isFullAccess(user.role)
                     ? (task, iso) => setReschedule({ task, iso })
                     : undefined}

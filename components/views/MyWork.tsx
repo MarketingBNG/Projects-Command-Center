@@ -113,12 +113,16 @@ function MyWorkRow({
 }
 
 export default function MyWork({
-  user, tracked, onOpen,
+  user, tracked, onOpen, onAddTask,
 }: {
   user: CurrentUser;
   /** The viewer's scoped set; own tasks are filtered out of it here. */
   tracked: Task[];
   onOpen: (id: string) => void;
+  /** Opens the Add-Task form. Behind the same canWrite gate as every other write
+   *  affordance in the app, so partners, controllers and managers get it and members —
+   *  who are read-only against Zoho — do not see a button that could only 403. */
+  onAddTask?: () => void;
 }) {
   const now = useNowMinute();
   const own = getOwnTasks(tracked, user);
@@ -163,6 +167,13 @@ export default function MyWork({
         {/* v30: your OWN scorecard, on your own tab. Deliberately not on a board anyone
             else reads - the access rule is that a score belongs to the person and their
             manager, and the placement should say the same thing as the permission. */}
+        {/* In the HEAD as well as in the empty state below, because the empty state
+            stops existing the moment there is one task on the plate — and "add another"
+            is the same want as "add the first". Ghost here, accent down there, and the
+            difference is which one is the primary action in its own row: this row already
+            ends in Close out day, and three pills competing reads as a toolbar. In an
+            empty body nothing competes, so there it takes the accent. */}
+        {onAddTask && <GhostButton onClick={onAddTask}>+ Add task</GhostButton>}
         <GhostButton onClick={() => setScorecard(true)}>My scorecard</GhostButton>
         <AccentButton onClick={() => setCloseOut(true)}>Close out day</AccentButton>
       </PageHead>
@@ -187,6 +198,15 @@ export default function MyWork({
       {own.length === 0 ? (
         <Empty icon="🎉" title="Nothing on your plate">
           No open tasks are assigned to you right now.
+          {/* A zero that offers nothing is a dead end — the same reasoning as the list
+              views' empty states in TabPanels. This is the one screen where the obvious
+              next move is to put something on your own plate, so it says so here rather
+              than only in the head, where it reads as chrome. */}
+          {onAddTask && (
+            <div className="mt-4 flex justify-center">
+              <AccentButton onClick={onAddTask}>+ Add a task</AccentButton>
+            </div>
+          )}
         </Empty>
       ) : sections.map((sec) => (
         <div className="mb-6" key={sec.label}>

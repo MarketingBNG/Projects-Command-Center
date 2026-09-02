@@ -24,7 +24,7 @@ import { isOverdue, isToday, isTomorrow } from '@/lib/format';
 import type { CurrentUser, Member, Task } from '@/lib/types';
 
 export default function TabPanels({
-  user, tracked, onOpen, onManageLeave, onReschedule, onQuickAdd,
+  user, tracked, onOpen, onManageLeave, onReschedule, onQuickAdd, onAddTask,
   onBulkSetDue, bulkBusy, rowActions, onGoToTab, subtitle,
 }: {
   user: CurrentUser;
@@ -35,6 +35,9 @@ export default function TabPanels({
   onReschedule?: (task: Task, targetIso: string) => void;
   /** leaders only — see MemberTaskBox. */
   onQuickAdd?: (member: Member) => void;
+  /** Anyone who may write — see MyWork. Zero-arg, unlike onQuickAdd: this one is always
+   *  the viewer's own screen, so there is no member to name. */
+  onAddTask?: () => void;
   /** partner/controller only. Absent means no checkboxes at all — see TtSelection. */
   onBulkSetDue?: (tasks: Task[], iso: string) => void;
   bulkBusy?: { done: number; total: number } | null;
@@ -47,7 +50,7 @@ export default function TabPanels({
   const { state } = useStore();
   const tab = state.activeTab;
 
-  if (tab === 'mywork')  return <MyWork user={user} tracked={tracked} onOpen={onOpen} />;
+  if (tab === 'mywork')  return <MyWork user={user} tracked={tracked} onOpen={onOpen} onAddTask={onAddTask} />;
   if (tab === 'board')   return <Board user={user} tracked={tracked} onReschedule={onReschedule} />;
   if (tab === 'today')   return <Today user={user} tracked={tracked} onOpen={onOpen} onManageLeave={onManageLeave} onQuickAdd={onQuickAdd} />;
   if (tab === 'alerts')  return <Alerts user={user} tracked={tracked} onOpen={onOpen} />;
