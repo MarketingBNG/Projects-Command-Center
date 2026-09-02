@@ -22,13 +22,18 @@ export function railCount(split: MemberSplit): number {
   return split.idle.length + split.onLeave.length + split.unassessable.length;
 }
 
-export default function TeamRail({ split, canSeeLeave }: {
+export default function TeamRail({ split, canSeeLeave, onQuickAdd }: {
   split: MemberSplit;
   /** Whether the viewer could read the leave list. Decides how the idle group is
    *  LABELLED: a manager gets a 403 from /api/timelogs/leave, so for them "no tasks
    *  here" may quietly include someone on approved leave and the label must not
    *  claim otherwise. */
   canSeeLeave: boolean;
+  /** Opens the Add-Task form for this person. Threaded from AppShell behind the same
+   *  canWrite gate that puts "+ Add task" on a member card, so the rail and the cards
+   *  agree about who may write — and absent for everyone else, which is what keeps this
+   *  from being an affordance whose only outcome is a 403. */
+  onQuickAdd?: (member: Member) => void;
 }) {
   const still = useReducedMotion();
   const total = railCount(split);
@@ -113,7 +118,7 @@ export default function TeamRail({ split, canSeeLeave }: {
             </Tooltip>
             <div className="flex flex-col gap-1">
               {g.people.map((m) => (
-                <Chip key={m.name} member={m} why={g.why?.get(m.name)} team />
+                <Chip key={m.name} member={m} why={g.why?.get(m.name)} team onQuickAdd={onQuickAdd} />
               ))}
             </div>
           </div>
@@ -123,16 +128,35 @@ export default function TeamRail({ split, canSeeLeave }: {
   );
 }
 
-/** One person. Named, always — the point of the rail is that nobody vanishes. */
-function Chip({ member, why, team }: { member: Member; why?: string; team?: boolean }) {
-  const chip = (
-    <span className="flex items-center gap-1.5 rounded-xl bg-[var(--gl-soft)]
-      px-2 py-1.5 text-[12px] text-[var(--gl-ink)]">
+/**
+ * One person. Named, always — the point of the rail is that nobody vanishes.
+ *
+ * Clickable for anyone who may write, because this rail is a list of people with an
+ * empty plate and the next thing a partner wants after reading it is to put something on
+ * one. It opens the SAME form as "+ Add task" on a member card, and for the same reason
+ * that button gives: it does not pre-assign the task. Zoho's owner field REPLACES every
+ * owner and 76% of these tasks are co-owned (see the kill switch in
+ * app/api/zoho/[...path]/route.ts), so a name that filled itself in would be a
+ * reassignment dressed up as a shortcut. A faster route to the form is the honest offer.
+ *
+ * A <button> and not a click handler on the span: it is keyboard-reachable, it announces
+ * itself, and it gets a focus ring. For a viewer who cannot write it stays a plain span
+ * with no hover, no pointer and no tab stop, so the affordance and the permission say
+ * the same thing.
+ */
+function Chip({ member, why, team, onQuickAdd }: {
+  member: Member;
+  why?: string;
+  team?: boolean;
+  onQuickAdd?: (member: Member) => void;
+}) {
+  const inner = (
+    <>
       <span
         className="size-1.5 shrink-0 rounded-full"
         style={{ background: teamColor(member.team) }}
       />
-      <span className="min-w-0 flex-1 truncate">{member.name}</span>
+      <span className="min-w-0 flex-1 truncate text-left">{member.name}</span>
       {/* One rail now covers every team, so the name alone is ambiguous — two people
           called Manish and two called Vidhi sit on this roster. */}
       {team && member.team && (
@@ -140,12 +164,46 @@ function Chip({ member, why, team }: { member: Member; why?: string; team?: bool
           {member.team.replace(/^CFO 3 · /, '')}
         </span>
       )}
-    </span>
+    </>
   );
-  return why ? (
+
+  const base = `flex w-full items-center gap-1.5 rounded-xl bg-[var(--gl-soft)]
+    px-2 py-1.5 text-[12px] text-[var(--gl-ink)]`;
+
+  const chip = onQuickAdd ? (
+    <button
+      type="button"
+      onClick={() => onQuickAdd(member)}
+      // border-0 is not redundant: Preflight is deliberately not imported (see
+      // globals.css), so a bare <button> keeps the user-agent `border: 2px outset` and
+      // every chip in the rail would grow by 4px.
+      className={`${base} cursor-pointer appearance-none border-0 text-left
+        transition-colors hover:bg-[var(--gl-line)] focus-visible:outline-none
+        focus-visible:ring-2 focus-visible:ring-[var(--gl-acc)]`}
+    >
+      {inner}
+    </button>
+  ) : (
+    <span className={base}>{inner}</span>
+  );
+
+  // The "why" tooltip and the button coexist: Radix puts its trigger props on the child
+  // with asChild, so the button keeps its own onClick and gains the hover description.
+  // Where both are present the tooltip explains why the plate is empty and the click
+  // does something about it, which is the pair a partner actually wants.
+  const described = why ? (
     <Tooltip>
       <TooltipTrigger asChild>{chip}</TooltipTrigger>
       <TooltipContent side="left" className="max-w-[240px]">{why}</TooltipContent>
     </Tooltip>
+  ) : onQuickAdd ? (
+    // No `why` to show, but a click that opens a form should still say so before it is
+    // clicked — a bare name that turns out to be a button is a surprise.
+    <Tooltip>
+      <TooltipTrigger asChild>{chip}</TooltipTrigger>
+      <TooltipContent side="left">Add a task for {member.name}</TooltipContent>
+    </Tooltip>
   ) : chip;
+
+  return described;
 }

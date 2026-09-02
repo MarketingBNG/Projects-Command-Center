@@ -227,7 +227,7 @@ function TodayPartner({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
         );
       })}
       </div>
-      <TeamRail split={split} canSeeLeave={canSeeLeave} />
+      <TeamRail split={split} canSeeLeave={canSeeLeave} onQuickAdd={onQuickAdd} />
       </div>
       );
       })()}
@@ -302,7 +302,7 @@ function TodayManager({ user, tracked, onOpen, onManageLeave, onQuickAdd }: {
                 <NoTasks>Nobody on your team has anything in this view</NoTasks>
               ) : null}
             </div>
-            <TeamRail split={split} canSeeLeave={canSeeLeave} />
+            <TeamRail split={split} canSeeLeave={canSeeLeave} onQuickAdd={onQuickAdd} />
           </div>
         );
       })()}
