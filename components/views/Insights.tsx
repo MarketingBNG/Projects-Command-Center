@@ -34,6 +34,7 @@ import { visibleBoardMembers } from '@/lib/roles';
 import { getAlertTasks, isOpenTask } from '@/lib/tasks';
 import { taskIsOwnedBy } from '@/lib/roles';
 import { BigStat, BigStatRow, PageHead } from '@/components/ui/glass';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useNowMinute } from '@/lib/use-now';
 import type { CurrentUser, Task, TaskStatus } from '@/lib/types';
 
@@ -253,12 +254,24 @@ export default function Insights({ user, tracked }: { user: CurrentUser; tracked
             <div className="mt-3.5 flex flex-col gap-2.5">
               {clients.map((c) => (
                 <div key={c.name} className="flex items-center gap-2.5">
-                  <span
-                    title={c.name}
-                    className="w-[140px] shrink-0 truncate text-[12px] text-[var(--gl-sub)]"
-                  >
-                    {c.name}
-                  </span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      {/* tabIndex, deliberately, on eight rows of a chart: the tooltip is
+                          the ONLY place the full client name exists on this screen, so a
+                          keyboard or screen-reader user who cannot open it cannot read the
+                          chart at all. A tooltip carrying decoration would not earn a tab
+                          stop; one carrying the label does. */}
+                      <span
+                        tabIndex={0}
+                        className="w-[140px] shrink-0 truncate text-[12px] text-[var(--gl-sub)]
+                          outline-none focus-visible:rounded focus-visible:ring-2
+                          focus-visible:ring-[var(--gl-acc)]"
+                      >
+                        {c.name}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" align="start">{c.name}</TooltipContent>
+                  </Tooltip>
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--gl-soft)]">
                     <div
                       className="h-full rounded-full"
@@ -278,6 +291,24 @@ export default function Insights({ user, tracked }: { user: CurrentUser; tracked
     </div>
   );
 }
+
+// A NOTE ON THE TRUNCATED LABEL ABOVE, so the obvious fix is not tried a third time.
+//
+// The column is 140px and cuts from the right, which on this firm's data renders several
+// rows as "Managed Team - VCFO ..." — identical labels beside different bars. The
+// tempting fix is to truncate in the MIDDLE and keep the end, since the identifying part
+// of a shared-prefix name is its tail.
+//
+// It was written, and it is wrong. Rendered against the recorded fixture the names are
+// "SwirlX Private Limited", "Uorfi Private Limited", "Big Buddy Limited" — a shared
+// SUFFIX, so keeping the tail produced eight rows of "...vate Limited" and threw away the
+// only part that identified them. Whichever end is fixed, the other data set breaks, and
+// no textual trick can know which it is looking at.
+//
+// So the label truncates plainly and the TOOLTIP is the answer to "which client is this",
+// which is why it is a real tooltip with a tab stop rather than a title attribute. If the
+// resting labels need to distinguish themselves too, that is a data question — a shorter
+// display name on the account — not a CSS one.
 
 /** The glass card. backdrop-filter is unconditional: --gl-blur is 0px in reduce-
  *  transparency mode, so there is nothing to branch on. */
