@@ -168,6 +168,19 @@ console.log('=== E. crossSiteRefusal: state changes must come from our own origi
     t(`cross-site ${m} refused`, r !== null && r.status === 403);
   }
 
+  // Behind a TLS-terminating proxy the app sees http:// while the browser sends https://.
+  // The public origin from NEXTAUTH_URL is accepted; nothing else widens.
+  {
+    const saved = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = 'https://board.test';
+    const behind = (origin) => crossSiteRefusal(req('http://board.test/api/timer', {
+      method: 'POST', headers: { Origin: origin }, body: '{}',
+    }));
+    t('behind a proxy: the public https origin passes', behind('https://board.test') === null);
+    t('behind a proxy: another host is still refused', behind('https://evil.test')?.status === 403);
+    if (saved === undefined) delete process.env.NEXTAUTH_URL; else process.env.NEXTAUTH_URL = saved;
+  }
+
   // 'null' is what a sandboxed iframe or a data: document sends. It is not our origin.
   const opaque = at('POST', 'null');
   t('an opaque "null" Origin is refused', opaque !== null && opaque.status === 403);

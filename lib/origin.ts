@@ -18,6 +18,15 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 
+/** The deployment's public origin, or null when NEXTAUTH_URL is unset or invalid. */
+function publicOrigin(): string | null {
+  try {
+    return process.env.NEXTAUTH_URL ? new URL(process.env.NEXTAUTH_URL).origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reject a cross-site state change. Null when the request may proceed.
  *
@@ -48,9 +57,13 @@ export function crossSiteRefusal(request: NextRequest): NextResponse | null {
   const origin = request.headers.get('origin');
   if (!origin) return null;   // non-browser caller — see the note above
 
+  // Behind a TLS-terminating proxy (Cloudflare -> Traefik) request.url arrives as http://
+  // while the browser's Origin is https://, so the public origin from NEXTAUTH_URL is
+  // accepted as well.
   let sameSite = false;
   try {
-    sameSite = new URL(origin).origin === new URL(request.url).origin;
+    const seen = new URL(origin).origin;
+    sameSite = seen === new URL(request.url).origin || seen === publicOrigin();
   } catch {
     sameSite = false;         // an unparseable Origin is not a same-origin one
   }
