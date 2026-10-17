@@ -13,6 +13,7 @@
 // the same reason.
 
 import { PrismaNeonHttp } from '@prisma/adapter-neon';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from './generated/prisma/client';
 
 const g = globalThis as unknown as { _prisma?: PrismaClient | null; _prismaErr?: string | null };
@@ -86,7 +87,13 @@ export function prisma(): PrismaClient | null {
     if (url.startsWith('prisma+postgres://')) {
       g._prisma = new PrismaClient({ accelerateUrl: url });
     } else if (/^postgres(ql)?:\/\//.test(url)) {
-      g._prisma = new PrismaClient({ adapter: new PrismaNeonHttp(url, {}) });
+      // Neon hosts speak the HTTP driver; any other Postgres (the self-hosted one on the
+      // Coolify server) cannot, and gets a plain TCP connection via node-postgres. The
+      // no-$transaction rule above still applies, since the code must run on either.
+      const neon = /\.neon\.tech(:\d+)?\//.test(url);
+      g._prisma = new PrismaClient({
+        adapter: neon ? new PrismaNeonHttp(url, {}) : new PrismaPg({ connectionString: url }),
+      });
     } else {
       // Deliberately does not echo the value: DATABASE_URL carries a password.
       return fail('expected prisma+postgres:// or postgres:// — got an unrecognised protocol');
