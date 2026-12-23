@@ -7,7 +7,7 @@ import type { CurrentUser, Member, Role, RosterEntry, Tab, Task } from './types.
 
 // ═══════════════════════════════════════════════════════════
 // SECTION 1 — ROLES CONFIG
-// Roles: "partner" = Akshay only | "controller" = Nidhi only
+// Roles: "partner" = Akshay, plus Samay and Karan for full access | "controller" = Nidhi only
 // (full access, never labelled "partner") | "manager" | "member"
 // EXCLUDED firm partners (not on this dashboard):
 //   Naman Gangwal, Mandang Bal, Amit, Harish
@@ -20,6 +20,10 @@ export const ROLES_CONFIG: {
 } = {
   partners: [
     { name: 'Akshay Nahar', initials: 'AN', email: 'akshay@usaindiacfo.com', role: 'partner', displayRole: 'Partner', team: null },
+    // Samay holds full access via the partner role; 'Admin' is only the label (same split
+    // as Karan's entry below). canLogTime is false so the timesheet alert does not name
+    // an access-only account as having logged nothing.
+    { name: 'Samay Sharma', initials: 'SS', email: 'samay@usaindiacfo.com', role: 'partner', displayRole: 'Admin', team: null, canLogTime: false, noLogReason: 'dashboard admin, not expected to log time' },
   ],
   controllers: [
     // Controllers see ALL team members (full access, same as partner)
@@ -177,8 +181,8 @@ export const isManager = (r: Role | null) => r === 'manager';
 // and "Flag for Review" affordances, both of which could only 403. Ask canWrite()
 // what someone may do, not which role they are — the question is capability.
 /**
- * True for both partner AND controller (Akshay, Nidhi — and Karan, who holds the partner
- * role; see his roster entry).
+ * True for both partner AND controller (Akshay, Nidhi — and Samay and Karan, who hold
+ * the partner role; see their roster entries).
  *
  * THIS IS THE ONLY PLACE THAT SHOULD DECIDE WHAT FULL ACCESS MEANS, and five call sites
  * do not ask it — api/audit, api/timelogs/leave, lib/timelog-scope, TimelogAlert and
